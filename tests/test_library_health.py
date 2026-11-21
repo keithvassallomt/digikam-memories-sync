@@ -151,6 +151,50 @@ class LibraryIssueServiceTest(unittest.TestCase):
         self.assertEqual(regions, 0)
         self.assertEqual(tagged, 0, "their last face here went, so the tag goes too")
 
+    def test_a_box_with_no_size_can_be_removed(self):
+        """Some libraries hold a person as width="0" height="0". It overlaps
+        nothing, so matching by overlap left it in place every time (#7)."""
+        empty = '<rect x="0" y="0" width="0" height="0"/>'
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute(
+                "UPDATE ImageTagProperties SET value = ? WHERE value = ?",
+                (empty, '<rect x="600" y="80" width="200" height="160"/>'))
+            connection.commit()
+        self.service.check_library()
+        issue = self.only_issue()
+        target = next(box for box in issue["boxes"] if box["pixels"] == empty)
+
+        result = self.resolve(issue["id"], decision="remove", boxes=[target])
+
+        self.assertEqual((result["removed"], result["requested"]), (1, 1))
+        self.assertEqual(result["issues"], [])
+        with closing(sqlite3.connect(self.database)) as connection:
+            regions = [row[0] for row in connection.execute(
+                "SELECT value FROM ImageTagProperties WHERE property='tagRegion'")]
+            tagged = connection.execute(
+                "SELECT COUNT(*) FROM ImageTags WHERE imageid=3 AND tagid=44"
+            ).fetchone()[0]
+        self.assertEqual(regions, [ANGIE], "the real box is untouched")
+        self.assertEqual(tagged, 1, "and the person stays on the photo")
+
+    def test_a_box_that_cannot_be_found_is_reported(self):
+        self.service.check_library()
+        issue = self.only_issue()
+        target = issue["boxes"][1]
+        with closing(sqlite3.connect(self.database)) as connection:
+            # Moved since the check, so the box offered is no longer there.
+            connection.execute(
+                "UPDATE ImageTagProperties SET value = ? WHERE value = ?",
+                ('<rect x="620" y="300" width="200" height="160"/>',
+                 '<rect x="600" y="80" width="200" height="160"/>'))
+            connection.commit()
+
+        with self.assertLogs("digimem.app_service", "WARNING") as logged:
+            result = self.resolve(issue["id"], decision="remove", boxes=[target])
+
+        self.assertEqual((result["removed"], result["requested"]), (0, 1))
+        self.assertIn("Could not find 1 face box", logged.output[0])
+
     def test_nothing_is_removed_when_one_of_the_boxes_is_not_offered(self):
         """All or none, so a page that has fallen behind cannot half-finish."""
         self.service.check_library()

@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   alone and counted on their own line in the sync results, and rereading their
   metadata in digiKam brings them back.
   ([#6](https://github.com/keithvassallomt/digikam-memories-sync/issues/6))
+- A face box with no size, stored as `width="0" height="0"`, can be removed
+  from the library check. DigiMem picks out the box to remove by how much it
+  overlaps the one shown, and a box with no size overlaps nothing, so it was
+  never found and the same photo came straight back. It is now found by where
+  it sits. A removal that finds nothing to remove now says so on the page and
+  in the log, instead of quietly showing the photo again.
+  ([#7](https://github.com/keithvassallomt/digikam-memories-sync/issues/7))
 
 ## [0.3.2] - 2026-11-20
 

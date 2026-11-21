@@ -442,18 +442,30 @@ class AppService:
             )
         self._library_backup(database)
         removed = 0
+        missed: list[str] = []
         with DigikamWriter(database) as writer:
             for person, rect in wanted:
                 outcome = writer.remove_face(
                     str(issue["path"]), person, rect, image_id=issue.get("image_id"),
                 )
-                removed += 1 if outcome.get("changed") else 0
+                if outcome.get("changed"):
+                    removed += 1
+                else:
+                    missed.append(f"{person} {list(rect)}")
         if removed:
             LOG.info("Removed %s face box(es) from %s", removed, issue["path"])
+        if missed:
+            # Either gone already, which the re-check below will show, or a
+            # box DigiMem cannot pick out. Said aloud either way, because the
+            # page coming back unchanged is otherwise all anyone sees.
+            LOG.warning(
+                "Could not find %s face box(es) to remove in %s: %s",
+                len(missed), issue["path"], "; ".join(missed),
+            )
         # Re-check rather than assume: removing one box can settle a second
         # issue about the same photo, and can leave one that is still wrong.
         self.check_library()
-        return {"removed": removed, **self.library_issues()}
+        return {"removed": removed, "requested": len(wanted), **self.library_issues()}
 
     def _library_backup(self, database: str) -> Path | None:
         """One backup per sitting, rather than one per box.

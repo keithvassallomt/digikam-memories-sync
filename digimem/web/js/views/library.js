@@ -58,7 +58,7 @@ export function create({ go, refresh }) {
         button('Back to Home', { onClick: () => go('/') }))));
   }
 
-  function show(position) {
+  function show(position, notice = '') {
     index = position;
     const issue = issues[position];
     const loading = h('span', { class: 'photo-message' }, 'Loading photo…');
@@ -73,7 +73,7 @@ export function create({ go, refresh }) {
     ));
     const frame = h('div', { class: 'photo-frame' }, loading, image, canvas, ...marks);
 
-    const message = h('p', { class: 'message', role: 'status' });
+    const message = h('p', { class: notice ? 'message error' : 'message', role: 'status' }, notice);
     const many = issue.boxes.length > 2;
     const ticks = [];
 
@@ -199,6 +199,18 @@ export function create({ go, refresh }) {
       const result = await api.post(`/api/library/issues/${issue.id}`, payload);
       issues = result.issues;
       refresh();
+      // A box that could not be found leaves the photo exactly as it was, so
+      // without a word here the same photo simply comes back.
+      const short = payload.decision === 'remove' && result.removed < result.requested;
+      const still = issues.findIndex((other) => other.id === issue.id);
+      if (short && still >= 0) {
+        show(still, result.removed
+          ? `Only ${result.removed} of ${result.requested} boxes could be removed. `
+            + 'DigiMem could not find the rest in digiKam. The log has the details.'
+          : 'Nothing was removed. DigiMem could not find this box in digiKam. '
+            + 'The log has the details.');
+        return;
+      }
       if (!issues.length) showFinished();
       else show(Math.min(index, issues.length - 1));
     } catch (error) {

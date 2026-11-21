@@ -35,6 +35,22 @@ DETECTED_FACE_PROPERTY = "autodetectedFace"
 UNNAMED_FACE_PROPERTIES = ("unknownPerson", "unconfirmedPerson")
 
 
+def _likeness(stored: Rect, wanted: Rect) -> float:
+    """How surely ``stored`` is the box ``wanted`` describes, from 0 to 1.
+
+    Overlap answers that for any box with an area. A box with none, such as
+    the ``width="0" height="0"`` rectangles some libraries hold, overlaps
+    nothing, itself included, so it could never be picked out to remove. Two
+    of those are the same box when they sit at the same point.
+    """
+    if stored.area() > 0 and wanted.area() > 0:
+        return stored.iou(wanted)
+    if stored.area() > 0 or wanted.area() > 0:
+        return 0.0
+    same_point = abs(stored.x - wanted.x) < 1e-6 and abs(stored.y - wanted.y) < 1e-6
+    return 1.0 if same_point else 0.0
+
+
 def _process_ids_from_proc() -> list[int]:
     """Read /proc directly, so Linux needs no dependency at all."""
     proc = Path("/proc")
@@ -444,8 +460,8 @@ class DigikamWriter:
                 face for face in self._face_rows(image)
                 if person_names_match(str(face["row"]["person"] or ""), person)
             ]
-            best = max(candidates, key=lambda face: face["rect"].iou(wanted), default=None)
-            if best is None or best["rect"].iou(wanted) < 0.9:
+            best = max(candidates, key=lambda face: _likeness(face["rect"], wanted), default=None)
+            if best is None or _likeness(best["rect"], wanted) < 0.9:
                 # Already gone, or moved by whoever was here first.
                 self.conn.commit()
                 return {"changed": False, "digikam_image_id": int(image["image_id"])}
