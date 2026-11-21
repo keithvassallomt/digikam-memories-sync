@@ -34,6 +34,7 @@ COUNTERS = (
     "files_memories",
     "faces_memories",
     "files_unmatched_nextcloud",
+    "files_unsized_digikam",
     "actions_total",
 )
 

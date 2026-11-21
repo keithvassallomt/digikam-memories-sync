@@ -1,6 +1,7 @@
 """Preview named Memories/Recognize faces that are missing from digiKam."""
 from __future__ import annotations
 
+import logging
 from collections import defaultdict
 from typing import Any, Callable, Iterable, Optional
 
@@ -17,6 +18,8 @@ from .models import (
 )
 from .names import person_names_match, sanitize_person_name
 from .paths import normalize_path
+
+LOG = logging.getLogger(__name__)
 
 
 def _library_relative_path(path: str, nextcloud_photos_path: str) -> Optional[str]:
@@ -96,6 +99,7 @@ def compare_memories_to_digikam(
         paths = paths[int(start_index):]
     done = 0
     reverse_matched = 0
+    first_unsized: Optional[str] = None
 
     for start in range(0, len(paths), batch_size):
         batch_paths = paths[start : start + batch_size]
@@ -110,6 +114,15 @@ def compare_memories_to_digikam(
                     report.unmatched_nextcloud_paths.append(relative)
                 continue
             reverse_matched += 1
+            if image.width <= 0 or image.height <= 0:
+                # digiKam keeps no size for this photo, so a face box written
+                # to it could not be placed and the write would only fail. Its
+                # own faces were dropped on reading for the same reason, so
+                # nothing here could be matched either.
+                report.files_unsized_digikam += 1
+                if first_unsized is None:
+                    first_unsized = relative
+                continue
 
             remote_faces = [entry.face for entry in remote]
             pairs, _only_digikam, only_memories = match_regions(
@@ -238,4 +251,14 @@ def compare_memories_to_digikam(
                 }
             )
     face_ledger.flush()
+    if report.files_unsized_digikam:
+        message = (
+            f"digiKam has no size for {report.files_unsized_digikam} photos, so "
+            "their Memories faces were not offered for digiKam. Rereading the "
+            "photos' metadata in digiKam should fix this."
+        )
+        if first_unsized is not None:
+            message += f" The first one found: {first_unsized}"
+        LOG.warning(message)
+        report.warnings.append(message)
     return report

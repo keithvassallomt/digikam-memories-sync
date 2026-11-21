@@ -167,6 +167,9 @@ class SyncReport:
     files_memories: int = 0
     faces_memories: int = 0
     files_unmatched_nextcloud: int = 0
+    # Photos digiKam has no width and height for. A face box cannot be placed
+    # on them, so the Memories-to-digiKam pass leaves them alone.
+    files_unsized_digikam: int = 0
     conflicts: list[RegionConflict] = field(default_factory=list)
     actions: list[RegionAction] = field(default_factory=list)
     unmatched_paths: list[str] = field(default_factory=list)
@@ -219,6 +222,7 @@ class SyncReport:
                 "files_memories": self.files_memories,
                 "faces_memories": self.faces_memories,
                 "files_unmatched_nextcloud": self.files_unmatched_nextcloud,
+                "files_unsized_digikam": self.files_unsized_digikam,
             },
             "conflicts": [asdict(c) for c in self.conflicts],
             "actions": [asdict(a) for a in self.actions],

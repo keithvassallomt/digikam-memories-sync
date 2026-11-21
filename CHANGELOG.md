@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A photo digiKam has no size for is no longer offered for a new face box in
+  digiKam. digiKam records each photo's width and height when it reads the
+  file, and a face box cannot be placed without them, so every such write
+  failed when applied, often hundreds in one sync. These photos are now left
+  alone and counted on their own line in the sync results, and rereading their
+  metadata in digiKam brings them back.
+  ([#6](https://github.com/keithvassallomt/digikam-memories-sync/issues/6))
+
 ## [0.3.2] - 2026-11-20
 
 ### Added

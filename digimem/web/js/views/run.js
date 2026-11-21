@@ -14,7 +14,11 @@ const RESULT_ROWS = [
   ['created_in_digikam', 'Create face boxes in digiKam'],
   ['reassigned_in_digikam', 'Rename faces in digiKam'],
   ['ignored', 'Skipped, kept in one library before'],
+  ['files_unsized_digikam', 'Photos skipped, digiKam has no size for them'],
 ];
+
+// Rows that only mean something when they are not zero.
+const QUIET_WHEN_ZERO = new Set(['files_unsized_digikam']);
 
 export function create({ go, refresh }) {
   const element = h('section', { class: 'screen' });
@@ -79,7 +83,8 @@ export function create({ go, refresh }) {
 
   function results(run) {
     const summary = run.summary || {};
-    const rows = RESULT_ROWS.filter(([key]) => summary[key] !== undefined);
+    const rows = RESULT_ROWS.filter(([key]) => summary[key] !== undefined
+      && !(QUIET_WHEN_ZERO.has(key) && !summary[key]));
     if (!rows.length) return null;
     return card(h('h3', {}, 'What the sync found'),
       h('ul', { class: 'result-list' },

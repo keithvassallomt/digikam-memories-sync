@@ -158,6 +158,49 @@ class ReversePreviewTests(unittest.TestCase):
         # The disagreement is a separate question and is still asked.
         self.assertEqual(len(report.conflicts), 1)
 
+    def test_a_photo_digikam_has_no_size_for_is_left_alone(self):
+        """The write would be refused at apply time, so offering it only
+        turns into a failure the user cannot do anything about."""
+        unsized = DigikamImage(
+            image_id=4,
+            name="unsized.jpg",
+            relative_path="2020/unsized.jpg",
+            full_path="/library/2020/unsized.jpg",
+            width=0,
+            height=0,
+            file_size=10,
+            unique_hash="",
+        )
+        sized = DigikamImage(
+            image_id=5,
+            name="sized.jpg",
+            relative_path="2020/sized.jpg",
+            full_path="/library/2020/sized.jpg",
+            width=1000,
+            height=800,
+            file_size=10,
+            unique_hash="",
+        )
+        remote = [
+            named_face(1, "Photos/2020/unsized.jpg", "Gail Vassallo", Rect(0.1, 0.1, 0.2, 0.2)),
+            named_face(2, "Photos/2020/unsized.jpg", "April Vassallo", Rect(0.6, 0.2, 0.2, 0.2)),
+            named_face(3, "Photos/2020/sized.jpg", "Gail Vassallo", Rect(0.1, 0.1, 0.2, 0.2)),
+        ]
+
+        report = compare_memories_to_digikam(
+            FakeDigikam([unsized, sized]),
+            selected_memories_faces(remote, nextcloud_photos_path="Photos", only_person=None),
+            SyncReport(),
+        )
+
+        self.assertEqual(report.files_unsized_digikam, 1)
+        self.assertEqual(report.created_in_digikam, 1)
+        self.assertEqual([a.path for a in report.actions], ["2020/sized.jpg"])
+        self.assertEqual(report.files_unmatched_nextcloud, 0)
+        self.assertEqual(report.to_dict()["summary"]["files_unsized_digikam"], 1)
+        self.assertEqual(len(report.warnings), 1)
+        self.assertIn("2020/unsized.jpg", report.warnings[0])
+
     def test_person_selection_starts_from_memories(self):
         remote = [
             named_face(1, "Photos/one.jpg", "Gail Vassallo", Rect(0.1, 0.1, 0.2, 0.2)),
