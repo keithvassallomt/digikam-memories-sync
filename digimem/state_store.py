@@ -259,6 +259,7 @@ class StateStore:
         self.conn.execute("INSERT OR IGNORE INTO profiles(id, name) VALUES (1, 'Default')")
         self.conn.commit()
         self.settle_empty_previews()
+        self.retire_covered_work()
 
     def _add_missing_columns(self) -> None:
         added: set[tuple[str, str]] = set()
@@ -578,6 +579,23 @@ class StateStore:
             cursor = self.conn.execute(query, values)
             self.conn.commit()
         return int(cursor.rowcount or 0)
+
+    def retire_covered_work(self) -> int:
+        """Retire what the newest finished full run has already covered.
+
+        The same thing that run does now on finishing. Failures, and runs
+        that found nothing to do, used to be left out, so runs recorded
+        before then can still hold unfinished work, and this settles it as
+        if it had been retired at the time.
+        """
+        with self.lock:
+            row = self.conn.execute(
+                """SELECT MAX(id) FROM runs
+                   WHERE status IN ('applied', 'no_changes') AND mode = 'all'"""
+            ).fetchone()
+        if row is None or row[0] is None:
+            return 0
+        return self.supersede_unfinished_actions(int(row[0]))
 
     def latest_actionable_run(self) -> dict[str, Any] | None:
         """The newest run with something a person can still do about it.
@@ -1429,21 +1447,22 @@ class StateStore:
             "action": json.loads(row["action_json"]),
         }
 
-    def supersede_pending_actions(self, run_id: int, person: str = "") -> int:
-        """Retire work left pending on the runs this one has just redone.
+    def supersede_unfinished_actions(self, run_id: int, person: str = "") -> int:
+        """Retire work left pending or failed on the runs this one has just redone.
 
         A run that reaches the end has looked at the library again and proposed
-        whatever was still needed, so anything an earlier run left waiting is
-        either done or no longer wanted. Without this, one change that failed
-        once and succeeded later stays on the older run for ever, and the home
-        screen offers it again after every sync.
+        whatever was still needed, so anything an earlier run left unfinished is
+        either done or no longer wanted. That includes a change that failed:
+        if it is still needed, this run proposed it again and holds it itself.
+        Without this, one change that failed once and succeeded later stays on
+        the older run for ever, keeping that run open.
 
         A run scoped to one person only looked at that person, so it may only
         speak for them.
         """
         with self.lock:
             query = """UPDATE run_actions SET status = 'superseded'
-                       WHERE status = 'pending' AND run_id < ?"""
+                       WHERE status IN ('pending', 'failed') AND run_id < ?"""
             values: list[Any] = [run_id]
             if person:
                 query += """ AND LOWER(TRIM(COALESCE(

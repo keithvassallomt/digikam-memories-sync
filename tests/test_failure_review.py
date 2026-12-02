@@ -301,7 +301,8 @@ class SupersededWorkTest(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.state = StateStore(Path(self.tmp.name) / "state.sqlite3")
+        self.path = Path(self.tmp.name) / "state.sqlite3"
+        self.state = StateStore(self.path)
 
     def tearDown(self):
         self.state.close()
@@ -316,10 +317,28 @@ class SupersededWorkTest(unittest.TestCase):
         }])
         return run_id
 
+    def run_with_failure(self, person="Eli", mode="all"):
+        run_id = self.run_with_pending(person, mode)
+        for action in self.state.pending_apply_actions(run_id):
+            self.state.finish_apply_action(
+                action["id"], "failed", error="Face detection was not found")
+        self.state.finish_apply(run_id, "apply_failed")
+        return run_id
+
+    def run_that_applied(self):
+        run_id = self.state.create_run("all")
+        self.state.finish_run(run_id, "previewed", {"inserted": 1})
+        self.state.finish_apply(run_id, "applied")
+        return run_id
+
+    def reopen(self):
+        self.state.close()
+        self.state = StateStore(self.path)
+
     def test_a_later_full_run_retires_what_an_earlier_one_left_waiting(self):
         stale = self.run_with_pending()
         later = self.run_with_pending()
-        self.assertEqual(self.state.supersede_pending_actions(later), 1)
+        self.assertEqual(self.state.supersede_unfinished_actions(later), 1)
         self.assertEqual(self.state.apply_counts(stale)["pending"], 0)
         self.assertEqual(
             self.state.apply_counts(later)["pending"], 1,
@@ -329,7 +348,7 @@ class SupersededWorkTest(unittest.TestCase):
         eli = self.run_with_pending(person="Eli")
         gail = self.run_with_pending(person="Gail")
         later = self.run_with_pending(person="Gail", mode="person")
-        self.state.supersede_pending_actions(later, "Gail")
+        self.state.supersede_unfinished_actions(later, "Gail")
         self.assertEqual(self.state.apply_counts(gail)["pending"], 0)
         self.assertEqual(
             self.state.apply_counts(eli)["pending"], 1,
@@ -342,11 +361,48 @@ class SupersededWorkTest(unittest.TestCase):
         self.assertEqual(self.state.latest_actionable_run()["id"], stale)
 
         later = self.run_with_pending()
-        self.state.supersede_pending_actions(later)
+        self.state.supersede_unfinished_actions(later)
         self.state.finish_apply(later, "applied")
         self.assertIsNone(
             self.state.latest_actionable_run(),
             "nothing is waiting once the newer run has covered the same ground")
+
+    def test_a_later_run_retires_what_an_earlier_one_failed_to_do(self):
+        """A failure still needed is proposed again, and held, by the newer run."""
+        stale = self.run_with_failure()
+        later = self.run_with_pending()
+        self.assertEqual(self.state.supersede_unfinished_actions(later), 1)
+        counts = self.state.apply_counts(stale)
+        self.assertEqual((counts["failed"], counts["superseded"]), (0, 1))
+
+    def test_a_scoped_run_only_retires_its_own_persons_failures(self):
+        eli = self.run_with_failure(person="Eli")
+        gail = self.run_with_failure(person="Gail")
+        later = self.run_with_pending(person="Gail", mode="person")
+        self.state.supersede_unfinished_actions(later, "Gail")
+        self.assertEqual(self.state.apply_counts(gail)["failed"], 0)
+        self.assertEqual(self.state.apply_counts(eli)["failed"], 1)
+
+    def test_failures_left_before_the_last_full_run_are_retired_on_opening(self):
+        """The symptom: an old failed apply came back as Home's waiting run."""
+        stale = self.run_with_failure()
+        self.run_that_applied()
+        newer = self.run_with_failure()
+        self.reopen()
+        self.assertEqual(self.state.apply_counts(stale)["failed"], 0)
+        self.assertEqual(
+            self.state.apply_counts(newer)["failed"], 1,
+            "nothing has covered the ground since this one")
+        self.assertEqual(self.state.latest_actionable_run()["id"], newer)
+
+    def test_a_full_run_that_found_nothing_also_covers_the_ground(self):
+        stale = self.run_with_failure()
+        empty = self.state.create_run("all")
+        self.state.finish_run(empty, "previewed", {"inserted": 0})
+        self.reopen()
+        self.assertEqual(self.state.run(empty)["status"], "no_changes")
+        self.assertEqual(self.state.apply_counts(stale)["failed"], 0)
+        self.assertIsNone(self.state.latest_actionable_run())
 
 
 class PartlyAppliedHomeTest(unittest.TestCase):

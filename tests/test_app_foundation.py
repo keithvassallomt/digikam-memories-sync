@@ -681,6 +681,48 @@ class AppFoundationTests(unittest.TestCase):
             finish.set()
             state.close()
 
+    def test_an_empty_full_preview_retires_failures_left_on_earlier_runs(self):
+        settings = SettingsStore(self.root / "config", use_keyring=False)
+        settings.save(
+            {
+                "digikam_library": str(self.library),
+                "digikam_db": str(self.library / "digikam4.db"),
+                "nextcloud_url": "https://cloud.test",
+                "nc_user": "keith",
+                "nc_photos_path": "Photos",
+            },
+            "secret",
+        )
+        state = StateStore(self.root / "state.sqlite3")
+        stale = state.create_run("all")
+        state.finish_run(stale, "previewed", {"assigned": 1})
+        state.initialize_apply(stale, [{
+            "target": "memories", "operation": "assign_memories", "action": "assign",
+            "path": "a.jpg", "person": "Eli",
+        }])
+        for action in state.pending_apply_actions(stale):
+            state.finish_apply_action(action["id"], "failed", error="gone")
+        state.finish_apply(stale, "apply_failed")
+        backend = FakeBackend(NextcloudRequirements(True, True, "https://install.test"))
+
+        def fake_sync(*args, **kwargs):
+            return SyncReport(files_digikam=10, files_matched=10, skipped=10)
+
+        service = AppService(
+            settings,
+            state,
+            backend_factory=lambda *a, **k: backend,
+            digikam_factory=FakeDigikam,
+            sync_function=fake_sync,
+        )
+        try:
+            result = service.preview({"scope": "all"})
+            self.assertEqual(state.run(result["run_id"])["status"], "no_changes")
+            self.assertEqual(state.apply_counts(stale)["failed"], 0)
+            self.assertIsNone(state.latest_actionable_run())
+        finally:
+            state.close()
+
 
 if __name__ == "__main__":
     unittest.main()

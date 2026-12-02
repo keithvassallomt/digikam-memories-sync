@@ -1259,18 +1259,7 @@ class AppService:
             final_status = "applied" if not counts["failed"] and not counts["pending"] else "apply_failed"
             final = self.state.finish_apply(run_id, final_status)
             if final_status == "applied":
-                # This run has just redone the ground an earlier one covered,
-                # so whatever that one left waiting is settled or unwanted.
-                run = self.state.run(run_id) or {}
-                retired = self.state.supersede_pending_actions(
-                    run_id,
-                    str(run.get("person") or "") if run.get("mode") == "person" else "",
-                )
-                if retired:
-                    LOG.info(
-                        "Run %s superseded %s change(s) left waiting on earlier runs",
-                        run_id, retired,
-                    )
+                self._retire_covered_work(run_id)
             self.state.update_progress(
                 run_id,
                 "completed" if final_status == "applied" else "apply_failed",
@@ -1529,6 +1518,22 @@ class AppService:
             int(file_id),
         )
 
+    def _retire_covered_work(self, run_id: int) -> None:
+        """Retire what earlier runs left unfinished on ground this one redid.
+
+        Called once a run has finished with nothing left of its own: it looked
+        at the library again and proposed whatever was still needed, so the
+        older work is either done or unwanted.
+        """
+        run = self.state.run(run_id) or {}
+        person = str(run.get("person") or "") if run.get("mode") == "person" else ""
+        retired = self.state.supersede_unfinished_actions(run_id, person)
+        if retired:
+            LOG.info(
+                "Run %s superseded %s change(s) left unfinished on earlier runs",
+                run_id, retired,
+            )
+
     def _plan_tags(
         self,
         run_id: int,
@@ -1758,8 +1763,10 @@ class AppService:
             }
             self.state.save_result(run_id, result)
             self.state.finish_run(run_id, "previewed", summary)
-            # Nothing to apply means nothing to offer: it is finished.
-            self.state.settle_empty_previews(run_id)
+            # Nothing to apply means nothing to offer: it is finished, and
+            # whatever an earlier run left unfinished is no longer needed.
+            if self.state.settle_empty_previews(run_id):
+                self._retire_covered_work(run_id)
             self.state.update_progress(
                 run_id, "completed", total_work, total_work, summary
             )

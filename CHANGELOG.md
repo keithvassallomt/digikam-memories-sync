@@ -27,6 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   **Review changes** and **Apply** with nothing behind them, in place of the
   **Sync now** menu. Syncs like this recorded before the fix are tidied up
   when DigiMem starts.
+- Changes that failed on an older sync are retired once a later full sync
+  finishes, just as changes still waiting already were. A later sync proposes
+  again whatever is still needed, so the old failures only kept that older
+  sync open, and Home could bring it back as the sync waiting for you. Old
+  failures like this are tidied up when DigiMem starts.
 - The home screen headline no longer says "0 faces could not be added" when
   the only thing waiting is a face box that looks wrong.
 
