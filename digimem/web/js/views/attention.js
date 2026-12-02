@@ -8,12 +8,15 @@ import * as notify from '../notify.js';
 export function create({ go, refresh }) {
   const element = h('section', { class: 'screen' });
   const body = h('div', {});
+  const lead = h('p', { class: 'lead' }, 'DigiMem keeps syncing everything else.');
 
-  element.append(
-    h('h1', {}, 'Needs attention'),
-    h('p', { class: 'lead' }, 'DigiMem keeps syncing everything else. These faces need you.'),
-    body,
-  );
+  element.append(h('h1', {}, 'Needs attention'), lead, body);
+
+  // Say what is actually waiting: faces, tags, or both.
+  function leadFor(faces, tags) {
+    const what = faces && tags ? 'These' : faces ? 'These faces' : 'These tags';
+    return `DigiMem keeps syncing everything else. ${what} need you.`;
+  }
 
   function section(title, description, total, noun, target) {
     return card(h('div', { class: 'row' },
@@ -58,6 +61,10 @@ export function create({ go, refresh }) {
   async function load() {
     try {
       const inbox = await api.get('/api/attention');
+      const faces = Boolean(inbox.conflict_count || inbox.failure_count || inbox.issue_count);
+      lead.textContent = inbox.total
+        ? leadFor(faces, Boolean(inbox.long_tag_count))
+        : 'DigiMem keeps syncing everything else.';
       if (!inbox.total) {
         replace(body, card(
           h('p', { class: 'completion-mark', 'aria-hidden': 'true' }, '✓'),
@@ -100,8 +107,10 @@ export function create({ go, refresh }) {
             onClick: async () => { await notify.request(); await load(); await refresh(); },
           }))));
       }
-      parts.push(h('p', { class: 'note' },
-        'Faces you keep in one library are remembered. They are not offered again unless their name or box changes.'));
+      if (faces) {
+        parts.push(h('p', { class: 'note' },
+          'Faces you keep in one library are remembered. They are not offered again unless their name or box changes.'));
+      }
       replace(body, ...parts);
     } catch (error) {
       replace(body, h('p', { class: 'message error' }, error.message));

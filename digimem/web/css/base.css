@@ -49,6 +49,6 @@ p { margin-top: 0; }
   justify-content: space-between;
   margin: 22px 0 8px;
 }
-.count { font-variant-numeric: tabular-nums; font-weight: 500; }
+.count { font-variant-numeric: tabular-nums; font-weight: 500; white-space: nowrap; }
 .position { color: var(--muted); font-size: 14px; font-weight: 500; white-space: nowrap; }
 [hidden] { display: none !important; }
