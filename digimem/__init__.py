@@ -4,4 +4,4 @@ from .sync import sync
 from .models import SyncReport
 
 __all__ = ["sync", "SyncReport"]
-__version__ = "0.3.2"
+__version__ = "0.3.3"
