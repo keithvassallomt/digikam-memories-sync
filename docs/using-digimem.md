@@ -378,7 +378,9 @@ added in Memories is never copied back.
 
 - **Nested tags keep their whole path.** Nextcloud's tags are one flat list,
   so `Places > Europe > Ireland` arrives as `Places/Europe/Ireland`, the way
-  digiKam writes it into a sidecar.
+  digiKam writes it into a sidecar. When digiKam also has the parent tags on
+  the photo, each arrives as a tag of its own, `Places` and `Places/Europe`
+  too, so choosing `Places` in Memories shows every photo with a place.
 - **People are not sent as tags.** They already arrive as faces. digiKam's
   own bookkeeping (colour labels, picks, "Scanned for Faces") stays out too.
 - **Only DigiMem's own tags are ever removed.** Take a tag off a photo in
