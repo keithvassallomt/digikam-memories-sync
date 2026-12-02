@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Send digiKam tags to Memories**, in Settings under What a sync does. A
+  full sync copies your digiKam tags to Nextcloud, so Memories can filter by
+  them. Tags go one way, from digiKam, and a nested tag keeps its whole path,
+  so `Places > Europe > Ireland` arrives as `Places/Europe/Ireland`. People
+  stay faces, and digiKam's colour labels and picks stay out. DigiMem only
+  removes a tag it added itself. Your photo files are not changed. Tag names
+  can be seen by every account on your Nextcloud, so this stays off until you
+  turn it on. A tag longer than Nextcloud's 64 characters is left out and
+  listed under Needs attention.
+  ([#8](https://github.com/keithvassallomt/digikam-memories-sync/issues/8))
+
+### Fixed
+
+- The home screen headline no longer says "0 faces could not be added" when
+  the only thing waiting is a face box that looks wrong.
+
 ## [0.3.3] - 2026-12-02
 
 ### Fixed

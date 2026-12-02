@@ -23,6 +23,38 @@ export function create({ go, refresh }) {
         button('Review', { class: 'button button-primary', onClick: () => go(target) }))));
   }
 
+  // Nothing to review one by one: the fix is a shorter name in digiKam, so
+  // the names themselves are the whole story.
+  function longTags(tags) {
+    const message = h('p', { class: 'message', role: 'status' });
+    return card(
+      h('div', { class: 'row' },
+        h('div', {},
+          h('h3', {}, 'Tags too long for Memories'),
+          h('div', { class: 'muted' },
+            'Nextcloud keeps tag names up to 64 characters, so these stay out of '
+            + 'Memories. Shorten one in digiKam and the next sync sends it.')),
+        h('span', { class: 'count' }, plural(tags.length, 'tag', 'tags'))),
+      h('ul', { class: 'result-list' },
+        ...tags.map((tag) => h('li', {},
+          h('span', { class: 'tag-name' }, tag.name),
+          h('strong', {}, plural(tag.photos, 'photo', 'photos'))))),
+      h('div', { class: 'actions' },
+        button('Leave them out', {
+          onClick: async () => {
+            try {
+              await api.post('/api/tags/too-long/dismiss', {});
+              await load();
+              await refresh();
+            } catch (error) {
+              message.textContent = error.message;
+              message.className = 'message error';
+            }
+          },
+        })),
+      message);
+  }
+
   async function load() {
     try {
       const inbox = await api.get('/api/attention');
@@ -54,6 +86,9 @@ export function create({ go, refresh }) {
           'digiKam has a person tagged twice in one photo, or a box drawn inside '
           + "someone else's. These cannot sync cleanly until they are sorted out.",
           inbox.issue_count, 'photo', '/attention/library'));
+      }
+      if (inbox.long_tag_count) {
+        parts.push(longTags(inbox.long_tags));
       }
       if (notify.supported() && notify.permission() === 'default') {
         parts.push(card(h('div', { class: 'row' },

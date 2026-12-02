@@ -51,11 +51,20 @@ class Fingerprint:
     people: dict[str, str] = field(default_factory=dict)
 
 
-def read_digikam(database: str | Path) -> Fingerprint:
+#: Where the per-person map keeps digiKam's tags. Tags are nobody's, so this is
+#: a key no person can have: a change under it can never narrow a sync to one
+#: person, and a run scoped to one person never claims it.
+TAGS_KEY = "\x00tags"
+
+
+def read_digikam(database: str | Path, *, include_tags: bool = False) -> Fingerprint:
     """Read both answers in one pass over the face regions.
 
     Reads two indexed columns per face region, so a library of half a million
     faces stays well under a second.
+
+    With ``include_tags``, which is only worth paying for when tags are being
+    sent to Memories, a change to the tags on any photo moves the value too.
     """
     uri = f"file:{Path(database).resolve()}?mode=ro"
     with closing(sqlite3.connect(uri, uri=True)) as connection:
@@ -95,10 +104,20 @@ def read_digikam(database: str | Path) -> Fingerprint:
         ):
             people.update(f"{tag_id}:{name}:{value}\n".encode())
 
-    return Fingerprint(
-        value=f"{regions.hexdigest()[:32]}:{people.hexdigest()[:32]}:{count}",
-        people={person: digest.hexdigest()[:32] for person, digest in per_person.items()},
-    )
+        tags_digest = None
+        if include_tags:
+            from .tags import fingerprint_lines
+
+            tags_digest = hashlib.sha256()
+            for line in fingerprint_lines(connection):
+                tags_digest.update(line)
+
+    value = f"{regions.hexdigest()[:32]}:{people.hexdigest()[:32]}:{count}"
+    keyed = {person: digest.hexdigest()[:32] for person, digest in per_person.items()}
+    if tags_digest is not None:
+        value = f"{value}:{tags_digest.hexdigest()[:32]}"
+        keyed[TAGS_KEY] = tags_digest.hexdigest()[:32]
+    return Fingerprint(value=value, people=keyed)
 
 
 def digikam_fingerprint(database: str | Path) -> str:

@@ -15,10 +15,16 @@ const RESULT_ROWS = [
   ['reassigned_in_digikam', 'Rename faces in digiKam'],
   ['ignored', 'Skipped, kept in one library before'],
   ['files_unsized_digikam', 'Photos skipped, digiKam has no size for them'],
+  ['tags_to_add', 'Add tags in Memories'],
+  ['tags_to_remove', 'Remove tags from Memories'],
+  ['tag_photos_missing', 'Tagged photos not found in Nextcloud'],
+  ['tags_too_long', 'Tags too long for Memories'],
 ];
 
 // Rows that only mean something when they are not zero.
-const QUIET_WHEN_ZERO = new Set(['files_unsized_digikam']);
+const QUIET_WHEN_ZERO = new Set([
+  'files_unsized_digikam', 'tag_photos_missing', 'tags_too_long',
+]);
 
 export function create({ go, refresh }) {
   const element = h('section', { class: 'screen' });
@@ -71,7 +77,7 @@ export function create({ go, refresh }) {
     const summary = run.summary || {};
     const memories = review
       ? review.memories
-      : (summary.assigned || 0) + (summary.inserted || 0);
+      : (summary.assigned || 0) + (summary.inserted || 0) + copy.tagChangeCount(summary);
     const digikam = review ? review.digikam : copy.digikamChangeCount(summary);
     const open = run.conflicts_open ?? summary.conflicts ?? 0;
     return h('div', { class: 'stats' },
@@ -213,9 +219,11 @@ export function create({ go, refresh }) {
       (applyState.errors || []).length
         ? h('ul', { class: 'errors' },
             ...applyState.errors.slice(0, 8).map((item) =>
-              h('li', {}, `${item.path}: ${item.error}`)))
+              h('li', {}, item.path ? `${item.path}: ${item.error}` : item.error)))
         : null,
-      failed
+      // Tags have no review screen: their message says what to do, and
+      // applying again retries them.
+      (applyState.errors || []).some((item) => item.operation !== 'sync_tags')
         ? h('div', { class: 'actions' },
             button('Review these faces', {
               class: 'button button-primary', onClick: () => go('/attention/failures'),

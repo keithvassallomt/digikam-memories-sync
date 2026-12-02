@@ -143,6 +143,37 @@ CREATE TABLE IF NOT EXISTS preview_actions (
     action_json TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS preview_actions_run ON preview_actions(run_id);
+-- The digiKam tags DigiMem has put on Nextcloud files, one row per photo and
+-- tag. owned = 0 means the file already had the tag, so it is not DigiMem's
+-- to take away again.
+CREATE TABLE IF NOT EXISTS tag_links (
+    path_key TEXT NOT NULL,
+    tag TEXT NOT NULL,
+    path TEXT NOT NULL,
+    nc_file_id INTEGER NOT NULL,
+    nc_tag_id INTEGER NOT NULL,
+    owned INTEGER NOT NULL DEFAULT 1,
+    synced_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (path_key, tag)
+);
+-- The exact tag changes a preview found, which is all its apply may make.
+-- kind is add, remove (a tag DigiMem put there) or forget (one it did not,
+-- which Nextcloud keeps). sent marks an add that went out at least once, so a
+-- retry that finds the tag already there knows it was DigiMem's own.
+CREATE TABLE IF NOT EXISTS tag_changes (
+    id INTEGER PRIMARY KEY,
+    run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    path_key TEXT NOT NULL,
+    path TEXT NOT NULL,
+    tag TEXT NOT NULL,
+    nc_file_id INTEGER NOT NULL,
+    nc_tag_id INTEGER,
+    status TEXT NOT NULL DEFAULT 'pending',
+    sent INTEGER NOT NULL DEFAULT 0,
+    error TEXT
+);
+CREATE INDEX IF NOT EXISTS tag_changes_run ON tag_changes(run_id, status);
 """
 
 # Columns added after the first release. Existing databases are upgraded in
@@ -183,6 +214,18 @@ ADDED_COLUMNS: dict[str, dict[str, str]] = {
         "last_seen_run_id": "INTEGER",
     },
 }
+
+# How many changes one journal row stands for. Every face change is one row,
+# but updating tags is a single row covering however many tags it moves, and
+# counting it as one would tell somebody 500 new tags were "1 change". Once it
+# has run, its result says how many it made, or how many are still to do.
+ACTION_WEIGHT = (
+    "CASE WHEN operation = 'sync_tags' THEN MAX(1, COALESCE("
+    "CASE WHEN status = 'applied' THEN json_extract(result_json, '$.changes')"
+    " ELSE json_extract(result_json, '$.remaining') END,"
+    " json_extract(action_json, '$.changes'), 1))"
+    " ELSE 1 END"
+)
 
 ADDED_INDEXES = (
     "CREATE INDEX IF NOT EXISTS face_links_remote"
@@ -708,7 +751,7 @@ class StateStore:
     def apply_counts(self, run_id: int) -> dict[str, int]:
         with self.lock:
             rows = self.conn.execute(
-                """SELECT status, target, COUNT(*) AS amount FROM run_actions
+                f"""SELECT status, target, SUM({ACTION_WEIGHT}) AS amount FROM run_actions
                    WHERE run_id = ? GROUP BY status, target""",
                 (run_id,),
             ).fetchall()
@@ -728,7 +771,7 @@ class StateStore:
     def remaining_apply_counts(self, run_id: int) -> dict[str, int]:
         with self.lock:
             rows = self.conn.execute(
-                """SELECT target,COUNT(*) AS amount FROM run_actions
+                f"""SELECT target, SUM({ACTION_WEIGHT}) AS amount FROM run_actions
                    WHERE run_id = ? AND status IN ('pending','failed') GROUP BY target""",
                 (run_id,),
             ).fetchall()
@@ -1621,16 +1664,18 @@ class StateStore:
         The run and its summary stay; only the per-face detail goes, and only
         for runs nothing can apply any more.
         """
-        with self.lock:
-            cursor = self.conn.execute(
-                """DELETE FROM preview_actions WHERE run_id IN (
-                       SELECT id FROM runs
+        finished = """SELECT id FROM runs
                        WHERE status NOT IN ('queued', 'waiting', 'previewing',
                                             'previewed', 'applying', 'deferred')
-                         AND COALESCE(finished_at, started_at) < datetime('now', ?)
-                   )""",
-                (f"-{max(1, int(days))} days",),
+                         AND COALESCE(finished_at, started_at) < datetime('now', ?)"""
+        age = (f"-{max(1, int(days))} days",)
+        with self.lock:
+            cursor = self.conn.execute(
+                f"DELETE FROM preview_actions WHERE run_id IN ({finished})", age
             )
+            # A run's tag changes are its detail too, and a first sync can save
+            # one for every tag on every photo.
+            self.conn.execute(f"DELETE FROM tag_changes WHERE run_id IN ({finished})", age)
             self.conn.commit()
         return cursor.rowcount or 0
 
@@ -1738,6 +1783,160 @@ class StateStore:
                     "SELECT COUNT(*) FROM face_links WHERE profile_id = 1 AND synced_name IS NOT NULL"
                 ).fetchone()[0]
             )
+
+    # ---------------------------------------------------------- tag ledger
+
+    def tag_links(self) -> dict[tuple[str, str], dict[str, Any]]:
+        """Every tag DigiMem has recorded on a Nextcloud file, by (path key, tag)."""
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT path_key, tag, path, nc_file_id, nc_tag_id, owned FROM tag_links"
+            ).fetchall()
+        return {
+            (str(row["path_key"]), str(row["tag"])): {
+                "path_key": str(row["path_key"]),
+                "tag": str(row["tag"]),
+                "path": str(row["path"]),
+                "nc_file_id": int(row["nc_file_id"]),
+                "nc_tag_id": int(row["nc_tag_id"]),
+                "owned": bool(row["owned"]),
+            }
+            for row in rows
+        }
+
+    def tag_link_count(self) -> int:
+        with self.lock:
+            return int(self.conn.execute("SELECT COUNT(*) FROM tag_links").fetchone()[0])
+
+    def save_tag_changes(self, run_id: int, rows: list[dict[str, Any]]) -> None:
+        """Freeze a preview's tag changes, replacing any an earlier attempt saved."""
+        with self.lock:
+            self.conn.execute("DELETE FROM tag_changes WHERE run_id = ?", (run_id,))
+            self.conn.executemany(
+                """INSERT INTO tag_changes(
+                       run_id, kind, path_key, path, tag, nc_file_id, nc_tag_id)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                [
+                    (
+                        run_id, str(row["kind"]), str(row["path_key"]), str(row["path"]),
+                        str(row["tag"]), int(row["nc_file_id"]),
+                        None if row.get("nc_tag_id") is None else int(row["nc_tag_id"]),
+                    )
+                    for row in rows
+                ],
+            )
+            self.conn.commit()
+
+    def pending_tag_changes(self, run_id: int) -> list[dict[str, Any]]:
+        """What this run's apply still has to do. A failed change is tried again."""
+        with self.lock:
+            rows = self.conn.execute(
+                """SELECT id, kind, path_key, path, tag, nc_file_id, nc_tag_id, sent
+                   FROM tag_changes
+                   WHERE run_id = ? AND status IN ('pending', 'failed')
+                   ORDER BY id""",
+                (run_id,),
+            ).fetchall()
+        return [
+            {
+                "id": int(row["id"]),
+                "kind": str(row["kind"]),
+                "path_key": str(row["path_key"]),
+                "path": str(row["path"]),
+                "tag": str(row["tag"]),
+                "nc_file_id": int(row["nc_file_id"]),
+                "nc_tag_id": None if row["nc_tag_id"] is None else int(row["nc_tag_id"]),
+                "sent": bool(row["sent"]),
+            }
+            for row in rows
+        ]
+
+    def mark_tag_changes_sent(self, ids: list[int]) -> None:
+        if not ids:
+            return
+        with self.lock:
+            self.conn.executemany(
+                "UPDATE tag_changes SET sent = 1 WHERE id = ?", [(int(i),) for i in ids]
+            )
+            self.conn.commit()
+
+    def settle_tag_changes(
+        self,
+        outcomes: list[dict[str, Any]],
+        save: list[dict[str, Any]],
+        forget: list[tuple[str, str]],
+    ) -> None:
+        """Mark changes done and update the ledger to match, together.
+
+        One transaction, so a change is never marked done without the ledger
+        saying so, or the other way round.
+        """
+        if not outcomes and not save and not forget:
+            return
+        with self.lock:
+            try:
+                self.conn.execute("BEGIN IMMEDIATE")
+                self.conn.executemany(
+                    "UPDATE tag_changes SET status = ?, error = ? WHERE id = ?",
+                    [
+                        (str(o["status"]), o.get("error"), int(o["id"]))
+                        for o in outcomes
+                    ],
+                )
+                self.conn.executemany(
+                    """INSERT INTO tag_links(path_key, tag, path, nc_file_id, nc_tag_id, owned)
+                       VALUES (?, ?, ?, ?, ?, ?)
+                       ON CONFLICT(path_key, tag) DO UPDATE SET
+                           path = excluded.path,
+                           nc_file_id = excluded.nc_file_id,
+                           nc_tag_id = excluded.nc_tag_id,
+                           owned = excluded.owned,
+                           synced_at = CURRENT_TIMESTAMP""",
+                    [
+                        (
+                            str(row["path_key"]), str(row["tag"]), str(row["path"]),
+                            int(row["nc_file_id"]), int(row["nc_tag_id"]),
+                            1 if row.get("owned") else 0,
+                        )
+                        for row in save
+                    ],
+                )
+                self.conn.executemany(
+                    "DELETE FROM tag_links WHERE path_key = ? AND tag = ?",
+                    [(str(key), str(tag)) for key, tag in forget],
+                )
+                self.conn.commit()
+            except Exception:
+                self.conn.rollback()
+                raise
+
+    def tag_change_counts(self, run_id: int) -> dict[str, int]:
+        with self.lock:
+            rows = self.conn.execute(
+                """SELECT status, COUNT(*) AS amount FROM tag_changes
+                   WHERE run_id = ? GROUP BY status""",
+                (run_id,),
+            ).fetchall()
+        return {str(row["status"]): int(row["amount"]) for row in rows}
+
+    def replace_tag_preview_action(self, run_id: int, action: dict[str, Any] | None) -> None:
+        """Put the one plan entry that stands for a run's tag changes in place.
+
+        Replaced rather than added, so a preview that is resumed does not
+        carry it twice.
+        """
+        with self.lock:
+            self.conn.execute(
+                """DELETE FROM preview_actions
+                   WHERE run_id = ? AND json_extract(action_json, '$.action') = 'sync_tags'""",
+                (run_id,),
+            )
+            if action is not None:
+                self.conn.execute(
+                    "INSERT INTO preview_actions(run_id, action_json) VALUES (?, ?)",
+                    (run_id, json.dumps(action)),
+                )
+            self.conn.commit()
 
     # ------------------------------------------------------- service state
 

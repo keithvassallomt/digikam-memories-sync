@@ -51,6 +51,11 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _tags_enabled(settings: dict[str, Any]) -> bool:
+    """Whether a tag change in digiKam is worth a sync."""
+    return bool((settings.get("sync") or {}).get("tags_to_memories"))
+
+
 def _parse(value: Any) -> datetime | None:
     if not value:
         return None
@@ -182,7 +187,8 @@ class TriggerWatcher:
         """Look at digiKam, but never while it is open and mid-write."""
         if digikam_running:
             return pending
-        database = self.app.settings.load().get("digikam_db")
+        settings = self.app.settings.load()
+        database = settings.get("digikam_db")
         if not database:
             return pending
         from . import fingerprint as fingerprint_module
@@ -192,7 +198,9 @@ class TriggerWatcher:
             return pending
         self.state.set_state(DIGIKAM_MTIME, mtime)
         try:
-            seen = fingerprint_module.read_digikam(database)
+            seen = fingerprint_module.read_digikam(
+                database, include_tags=_tags_enabled(settings)
+            )
         except Exception:
             LOG.exception("Could not read the digiKam library")
             return pending
@@ -257,6 +265,9 @@ class TriggerWatcher:
             )
             if moved and not side:
                 return None
+            if fingerprint_module.TAGS_KEY in side:
+                # Tags belong to no one, and only a full run sends them.
+                return None
             names |= side
         return names
 
@@ -281,11 +292,14 @@ class TriggerWatcher:
         """Measure both libraries. None for one that could not be read."""
         from . import fingerprint as fingerprint_module
 
-        database = self.app.settings.load().get("digikam_db")
+        settings = self.app.settings.load()
+        database = settings.get("digikam_db")
         digikam = None
         if database:
             try:
-                digikam = fingerprint_module.read_digikam(database)
+                digikam = fingerprint_module.read_digikam(
+                    database, include_tags=_tags_enabled(settings)
+                )
             except Exception:
                 digikam = None
         memories = None

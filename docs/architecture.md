@@ -1,7 +1,8 @@
 # Application architecture
 
 DigiMem keeps face names and rectangles in step between a local digiKam
-library and Nextcloud Memories/Recognize, in both directions, on its own.
+library and Nextcloud Memories/Recognize, in both directions, on its own. It
+can also send digiKam's tags to Nextcloud, one way.
 
 The phase 2 design document, `phase2.md`, carries the reasoning behind
 automatic operation. This file describes what the parts are and how they fit.
@@ -36,6 +37,8 @@ config.example.yaml            Development configuration example
 - `ledger.py`: remembers the name both libraries last agreed on for each face,
   which is what lets a rename be applied rather than questioned.
 - `checkpoint.py`: writes a long run's findings and position down as it goes.
+- `tags.py`: sends digiKam's tags to Nextcloud, one way, when that is turned
+  on. Reads them, works out the difference from the tag ledger, and makes it.
 - The browser interface under `web/`: plain ES modules, one per screen.
 - `nextcloud-app/digikam_face_sync`: the companion Nextcloud app. Creates
   detections Recognize is missing, reads named faces, and reports a change
@@ -120,6 +123,34 @@ behaviour it has always had.
   checks for a database lock, which catches a digiKam running elsewhere.
 - **Idempotent journal.** Completed actions are recorded, so an interrupted
   apply resumes with what is still pending and repeats nothing.
+
+## Tags
+
+With **Send digiKam tags to Memories** on, a full preview has a third pass
+after the two face passes. It is off by default, because tag names are visible
+to every account on the server.
+
+- **One way.** digiKam is the source. Each keyword tag goes across as its whole
+  path, `Places/Europe/Ireland`. People and digiKam's bookkeeping tags stay
+  out. A name over 64 characters, Nextcloud's limit, is left out and listed
+  under Needs attention rather than cut short.
+- **The tag ledger** (`tag_links`) records every tag DigiMem has seen on a
+  Nextcloud file, and whether DigiMem put it there. Only those it put there are
+  ever removed.
+- **The same frozen plan.** The preview saves its exact tag changes in
+  `tag_changes`, against the run. The run's result carries one `sync_tags`
+  entry with the counts, because a first sync can find a change for every tag
+  on every photo, far too many to send to the browser on every poll. Apply
+  makes those changes and no others, each checked against the ledger first,
+  and marks each one off in the same transaction that updates the ledger.
+- **Ownership survives a stop.** An addition is marked as sent before it goes
+  out. If Nextcloud answers that the tag is already there on a retry, a change
+  that was sent before is still DigiMem's own.
+- **Standard WebDAV.** Tags use Nextcloud's `systemtags` endpoints, not the
+  companion app.
+- **Fingerprint.** The digiKam fingerprint includes the tags while this is on,
+  under a key no person can have, so a tag change always starts a full sync
+  and a person-scoped run never claims it.
 
 ## Notifications
 

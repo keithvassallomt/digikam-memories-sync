@@ -40,6 +40,8 @@ def build_apply_plan(result: dict[str, Any], conflicts: dict[str, Any]) -> list[
             target, operation = "digikam", "create_digikam"
         elif kind == "reassign_digikam":
             target, operation = "digikam", "reassign_digikam"
+        elif kind == "sync_tags":
+            target, operation = "memories", "sync_tags"
         else:
             continue
         plan.append({"target": target, "operation": operation, **source})
@@ -145,10 +147,21 @@ def conflict_preview_actions(conflicts: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def action_weight(action: dict[str, Any]) -> int:
+    """How many changes one plan entry stands for.
+
+    Updating tags is one entry however many tags it moves, and is counted as
+    the tags it moves. The state store counts its journal the same way.
+    """
+    if action.get("operation") == "sync_tags" or action.get("action") == "sync_tags":
+        return max(1, int(action.get("changes") or 1))
+    return 1
+
+
 def plan_summary(plan: list[dict[str, Any]]) -> dict[str, int]:
-    memories = sum(action["target"] == "memories" for action in plan)
-    digikam = sum(action["target"] == "digikam" for action in plan)
-    return {"total": len(plan), "memories": memories, "digikam": digikam}
+    memories = sum(action_weight(a) for a in plan if a["target"] == "memories")
+    digikam = sum(action_weight(a) for a in plan if a["target"] == "digikam")
+    return {"total": memories + digikam, "memories": memories, "digikam": digikam}
 
 
 class ApplyExecutor:

@@ -40,6 +40,8 @@ export const PHASES = {
   loading_memories: 'Reading faces from Memories',
   scanning_digikam: 'Checking digiKam photos',
   scanning_memories: 'Checking Memories photos',
+  scanning_tags: 'Checking tags',
+  applying_tags: 'Updating tags in Memories',
   backing_up_digikam: 'Backing up digiKam',
   starting_apply: 'Getting ready to apply',
   applying: 'Applying changes',
@@ -52,14 +54,20 @@ export function phase(name) {
   return PHASES[name] || 'Working';
 }
 
-/** How many faces a finished run actually changed. */
+/** How many changes a run found: faces, and tags sent to Memories. */
 export function changeCount(summary = {}) {
   return (
     Number(summary.assigned || 0) +
     Number(summary.inserted || 0) +
     Number(summary.created_in_digikam || 0) +
-    Number(summary.reassigned_in_digikam || 0)
+    Number(summary.reassigned_in_digikam || 0) +
+    tagChangeCount(summary)
   );
+}
+
+/** Tags a run will add to Memories or take away. */
+export function tagChangeCount(summary = {}) {
+  return Number(summary.tags_to_add || 0) + Number(summary.tags_to_remove || 0);
 }
 
 /** Changes that write to digiKam, which is what the close-digiKam rule needs. */
@@ -122,9 +130,16 @@ export function headline(status) {
     case 'syncing':
       return 'Syncing…';
     case 'attention':
-      return attention.conflicts
-        ? `${plural(attention.conflicts, 'face needs', 'faces need')} a decision`
-        : `${plural(attention.failures, 'face', 'faces')} could not be added`;
+      if (attention.conflicts) {
+        return `${plural(attention.conflicts, 'face needs', 'faces need')} a decision`;
+      }
+      if (attention.failures) {
+        return `${plural(attention.failures, 'face', 'faces')} could not be added`;
+      }
+      if (attention.issues) {
+        return `${plural(attention.issues, 'photo has', 'photos have')} face boxes that look wrong`;
+      }
+      return `${plural(attention.long_tags || 0, 'tag is', 'tags are')} too long for Memories`;
     case 'waiting_digikam':
       return 'Waiting for digiKam to close';
     case 'ready':
@@ -196,7 +211,8 @@ export function detail(status) {
     const applied = ((status.run || {}).apply || {}).applied;
     if (applied) return `${plural(applied, 'change', 'changes')} were applied already.`;
     const summary = (status.run || {}).summary || {};
-    const memories = Number(summary.assigned || 0) + Number(summary.inserted || 0);
+    const memories = Number(summary.assigned || 0) + Number(summary.inserted || 0)
+      + tagChangeCount(summary);
     if (memories) return `${plural(memories, 'change', 'changes')} for Memories are ready.`;
   }
   if (status.state === 'ready' && !status.automation.apply_automatically) {

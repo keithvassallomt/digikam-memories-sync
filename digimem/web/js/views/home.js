@@ -181,6 +181,13 @@ export function create({ go, refresh }) {
           h('div', { class: 'muted' }, 'They cannot sync cleanly until they are sorted out.')),
         button('Review', { class: 'button button-small', onClick: () => go('/attention/library') })));
     }
+    if (totals.long_tags) {
+      rows.push(h('div', { class: 'attention-row' },
+        h('div', {},
+          h('h3', {}, `${plural(totals.long_tags, 'tag is', 'tags are')} too long for Memories`),
+          h('div', { class: 'muted' }, 'Nextcloud keeps tag names up to 64 characters.')),
+        button('Review', { class: 'button button-small', onClick: () => go('/attention') })));
+    }
     if (notify.supported() && notify.permission() === 'default') {
       rows.push(h('div', { class: 'attention-row' },
         h('div', { class: 'muted' },

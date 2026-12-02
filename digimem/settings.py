@@ -32,6 +32,10 @@ DEFAULTS: dict[str, Any] = {
         "conflict_policy": "ask",
         "create_in_memories": True,
         "create_in_digikam": True,
+        # Tag names are visible to every account on the Nextcloud server, so
+        # sending them is something somebody chooses, never a side effect of
+        # upgrading.
+        "tags_to_memories": False,
     },
     "automation": {
         "enabled": False,

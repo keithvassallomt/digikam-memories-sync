@@ -170,6 +170,10 @@ Photos not found in Nextcloud are not an error. They are photos that exist in
 digiKam and not in your Nextcloud photos folder, and there is nothing to sync
 them with.
 
+With tags turned on, a full sync adds how many tags it will add in Memories and
+how many it will remove. It also shows tagged photos it could not find in
+Nextcloud, and tags too long to send, when there are any.
+
 ### Applying the changes
 
 Nothing is written to either library until you press **Apply**.
@@ -208,8 +212,9 @@ worked are done, and the rest wait for you.
 ## Needs attention
 
 One place for everything waiting on you, across every sync. There are three
-kinds, and each has its own review screen. DigiMem keeps syncing everything
-else the whole time.
+kinds of face problem, and each has its own review screen. With tags turned
+on, digiKam tags too long for Memories are listed here as well. DigiMem keeps
+syncing everything else the whole time.
 
 Faces you decide to keep in one library only are remembered. They are not
 offered again unless their name or their box changes.
@@ -299,6 +304,16 @@ remembered, and you will not be asked about them again.
 
 This check never holds up a sync. These are suspicions, not faults.
 
+### Tags too long for Memories
+
+Only shown when tags are sent to Memories. Nextcloud keeps tag names up to 64
+characters, so a longer digiKam tag stays out of Memories. The card lists each
+one with how many photos carry it.
+
+To send one, shorten it in digiKam, or move it higher up its tree, since the
+whole path counts. The next full sync sends it. **Leave them out** stops
+listing the tags shown now. A new long tag is still listed.
+
 ## Logs
 
 Everything the background service has done, newest first. Most of the time you
@@ -351,6 +366,38 @@ there keeps the saved one.
 
 The two are separate questions, and turning one off changes nothing about the
 other.
+
+- **Send digiKam tags to Memories**: off until you turn it on. With it on, a
+  full sync also copies your digiKam tags to Nextcloud, so Memories can filter
+  by them. See [Tags in Memories](#tags-in-memories).
+
+#### Tags in Memories
+
+Tags travel one way, from digiKam to Nextcloud. Keep tagging in digiKam; a tag
+added in Memories is never copied back.
+
+- **Nested tags keep their whole path.** Nextcloud's tags are one flat list,
+  so `Places > Europe > Ireland` arrives as `Places/Europe/Ireland`, the way
+  digiKam writes it into a sidecar.
+- **People are not sent as tags.** They already arrive as faces. digiKam's
+  own bookkeeping (colour labels, picks, "Scanned for Faces") stays out too.
+- **Only DigiMem's own tags are ever removed.** Take a tag off a photo in
+  digiKam and DigiMem takes it off in Nextcloud, but only if DigiMem put it
+  there. A tag that was already on the photo, added in Nextcloud by you or by
+  another app, is left alone.
+- **Your photo files are not changed.** Nextcloud keeps tags in its database,
+  not in the photo, so a photo you download or share carries none of them.
+  Memories does not show tags to someone viewing a public link.
+- **Tag names are visible to every account on your Nextcloud.** That is how
+  Nextcloud tags work. Which photos carry them is only visible to people who
+  can see those photos.
+- **A tag longer than 64 characters is left out.** Nextcloud keeps no more
+  than that, and cutting names short could turn two tags into one. These are
+  listed under [Needs attention](#tags-too-long-for-memories).
+
+Only a full sync sends tags. Syncing one person leaves them for the next full
+sync, and a change to your tags in digiKam starts a full one when automatic
+sync is on.
 
 ### Automatic sync
 
@@ -420,6 +467,10 @@ Preview only (don't apply)**, then read the sync screen and **Discard this
 preview** if you would rather it did not.
 
 **Stop everything for an hour.** Home → **Pause → Pause for 1 hour**.
+
+**Filter by my digiKam tags in Memories.** Settings → What a sync does → turn
+on **Send digiKam tags to Memories**, then run a full sync. The tags appear
+under Tags in Memories.
 
 **Go back to how digiKam was before a sync.** DigiMem's folder has a `backups/`
 directory with dated copies of `digikam4.db` taken before each local change.

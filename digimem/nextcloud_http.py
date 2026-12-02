@@ -205,6 +205,18 @@ _PROPFIND_FILE_ONLY = """<?xml version="1.0"?>
 </d:propfind>
 """.encode()
 
+_PROPFIND_SYSTEM_TAGS = """<?xml version="1.0"?>
+<d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">
+  <d:prop>
+    <oc:id/>
+    <oc:display-name/>
+    <oc:user-visible/>
+    <oc:user-assignable/>
+    <oc:can-assign/>
+  </d:prop>
+</d:propfind>
+""".encode()
+
 
 class NextcloudHTTP:
     """
@@ -1070,6 +1082,159 @@ class NextcloudHTTP:
 
         LOG.info("WebDAV listing complete: %d images in %d directories", len(out), dirs_done)
         return out
+
+    # ------------------------------------------------------------ system tags
+    #
+    # Nextcloud's own tags, which Memories filters by. Standard WebDAV, so they
+    # need nothing from the companion app.
+
+    def systemtags_dav_base(self) -> str:
+        return "remote.php/dav/systemtags"
+
+    def _relation_path(self, file_id: int, tag_id: int) -> str:
+        return f"remote.php/dav/systemtags-relations/files/{int(file_id)}/{int(tag_id)}"
+
+    def folder_file_ids(self, user_rel: str) -> Optional[dict[str, int]]:
+        """Every file directly in one folder, by lowercased name. None if there is no such folder."""
+        dav_path = self.files_dav_base()
+        if user_rel:
+            dav_path = f"{dav_path}/{self._encode_dav_path(user_rel)}"
+        status, _, raw = self._request(
+            "PROPFIND",
+            dav_path,
+            headers={"Depth": "1", "Content-Type": "application/xml; charset=utf-8"},
+            body=_PROPFIND_FILE_ONLY,
+        )
+        if status == 404:
+            return None
+        if status not in (207, 200):
+            raise NextcloudConnectionError(
+                f"Nextcloud would not list the folder {user_rel or '/'} (HTTP {status})"
+            )
+        try:
+            root = ET.fromstring(raw)
+        except ET.ParseError as error:
+            raise RuntimeError(f"Invalid PROPFIND multistatus XML: {error}") from error
+        files: dict[str, int] = {}
+        for resp in root.findall("d:response", DAV_NS):
+            href_el = resp.find("d:href", DAV_NS)
+            if href_el is None or not href_el.text:
+                continue
+            prop = None
+            for propstat in resp.findall("d:propstat", DAV_NS):
+                state = propstat.find("d:status", DAV_NS)
+                if state is not None and state.text and "200" in state.text:
+                    prop = propstat.find("d:prop", DAV_NS)
+                    break
+            if prop is None:
+                continue
+            rtype = prop.find("d:resourcetype", DAV_NS)
+            if rtype is not None and rtype.find("d:collection", DAV_NS) is not None:
+                continue
+            fileid_el = prop.find("oc:fileid", DAV_NS)
+            if fileid_el is None or not (fileid_el.text or "").strip():
+                continue
+            name = PurePosixPath(self._href_to_user_rel(href_el.text)).name
+            if name:
+                files[name.lower()] = int(fileid_el.text)
+        return files
+
+    def list_system_tags(self) -> dict[str, int]:
+        """Tags this account can see and assign, by name."""
+        status, _, raw = self._request(
+            "PROPFIND",
+            f"{self.systemtags_dav_base()}/",
+            headers={"Depth": "1", "Content-Type": "application/xml; charset=utf-8"},
+            body=_PROPFIND_SYSTEM_TAGS,
+        )
+        if status not in (207, 200):
+            raise NextcloudConnectionError(f"Nextcloud would not list its tags (HTTP {status})")
+        try:
+            root = ET.fromstring(raw)
+        except ET.ParseError as error:
+            raise RuntimeError(f"Invalid PROPFIND multistatus XML: {error}") from error
+        tags: dict[str, int] = {}
+        for resp in root.findall("d:response", DAV_NS):
+            prop = None
+            for propstat in resp.findall("d:propstat", DAV_NS):
+                state = propstat.find("d:status", DAV_NS)
+                if state is not None and state.text and "200" in state.text:
+                    prop = propstat.find("d:prop", DAV_NS)
+                    break
+            if prop is None:
+                continue
+            id_el = prop.find("oc:id", DAV_NS)
+            name_el = prop.find("oc:display-name", DAV_NS)
+            if id_el is None or name_el is None or not (id_el.text or "").strip():
+                continue
+
+            def flag(tag: str) -> bool:
+                element = prop.find(tag, DAV_NS)
+                return element is not None and (element.text or "").strip().lower() == "true"
+
+            # A tag nobody can see is hidden from Memories too, and one this
+            # account cannot assign would only fail later.
+            if not flag("oc:user-visible") or not flag("oc:can-assign"):
+                continue
+            tags.setdefault(name_el.text or "", int(id_el.text))
+        return tags
+
+    def create_system_tag(self, name: str) -> Optional[int]:
+        """Create a visible, assignable tag. None when Nextcloud already has one by that name."""
+        body = json.dumps(
+            {"name": name, "userVisible": True, "userAssignable": True}
+        ).encode()
+        status, headers, raw = self._request(
+            "POST",
+            f"{self.systemtags_dav_base()}/",
+            headers={"Content-Type": "application/json"},
+            body=body,
+        )
+        if status == 409:
+            return None
+        if status == 403:
+            raise NextcloudConnectionError(
+                "Nextcloud only lets administrators create tags. An administrator can "
+                "allow everyone to, or create the tag first"
+            )
+        if status not in (200, 201):
+            raise NextcloudConnectionError(
+                f"Nextcloud would not create the tag (HTTP {status}): "
+                f"{raw.decode(errors='replace')[:200]}"
+            )
+        location = headers.get("content-location", "")
+        tail = location.rstrip("/").rsplit("/", 1)[-1]
+        if not tail.isdigit():
+            raise NextcloudConnectionError("Nextcloud created the tag but did not say its id")
+        return int(tail)
+
+    def assign_system_tag(self, file_id: int, tag_id: int) -> bool:
+        """Put a tag on a file. False when the file already had it."""
+        status, _, _ = self._request("PUT", self._relation_path(file_id, tag_id), body=b"")
+        if status in (200, 201, 204):
+            return True
+        if status == 409:
+            return False
+        if status == 404:
+            raise NextcloudConnectionError(f"File {file_id} is no longer in Nextcloud")
+        if status == 403:
+            raise NextcloudConnectionError(f"Nextcloud does not let this account assign tag {tag_id}")
+        if status == 412:
+            raise NextcloudConnectionError(f"Tag {tag_id} no longer exists in Nextcloud")
+        raise NextcloudConnectionError(
+            f"Nextcloud would not tag file {file_id} (HTTP {status})"
+        )
+
+    def unassign_system_tag(self, file_id: int, tag_id: int) -> bool:
+        """Take a tag off a file. False when it was not there, which is just as good."""
+        status, _, _ = self._request("DELETE", self._relation_path(file_id, tag_id))
+        if status in (200, 204):
+            return True
+        if status == 404:
+            return False
+        raise NextcloudConnectionError(
+            f"Nextcloud would not remove tag {tag_id} from file {file_id} (HTTP {status})"
+        )
 
     def _href_to_user_rel(self, href: str) -> str:
         """Map a DAV href to a path relative to files/{user}/."""

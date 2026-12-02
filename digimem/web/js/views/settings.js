@@ -99,7 +99,12 @@ export function create({ go, refresh }) {
       settingRow('Create face boxes in digiKam',
         'Off means digiKam keeps the faces it already has.',
         toggle(sync.create_in_digikam !== false, (create_in_digikam) =>
-          send('/api/settings/sync', { create_in_digikam }, 'digiKam face boxes'))));
+          send('/api/settings/sync', { create_in_digikam }, 'digiKam face boxes'))),
+      settingRow('Send digiKam tags to Memories',
+        'One way, so you can filter by them in Memories. Every account on your '
+        + 'Nextcloud can see tag names. The photo files are not changed.',
+        toggle(sync.tags_to_memories === true, (tags_to_memories) =>
+          send('/api/settings/sync', { tags_to_memories }, 'Tags'))));
   }
 
   function automationCard(settings) {

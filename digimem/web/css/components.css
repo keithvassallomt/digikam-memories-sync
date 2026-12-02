@@ -100,7 +100,9 @@
   list-style: none;
   padding: 12px 0;
 }
-.result-list strong { font-weight: 500; }
+.result-list strong { font-weight: 500; white-space: nowrap; }
+/* A tag name can be one long run of keywords with no spaces to break at. */
+.result-list .tag-name { min-width: 0; overflow-wrap: anywhere; }
 
 .progress { background: var(--line); border-radius: 999px; height: 10px; overflow: hidden; width: 100%; }
 .progress > span { background: var(--brand); display: block; height: 100%; transition: width .3s ease; }

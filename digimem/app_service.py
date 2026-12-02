@@ -27,6 +27,7 @@ from . import health
 from . import desktop
 from . import coordinator as coordinator_module
 from . import notify, status as status_module
+from . import tags as tags_module
 from .apply import (
     ApplyExecutor,
     build_apply_plan,
@@ -46,6 +47,11 @@ from .sync import sync
 REQUIRED_DIGIKAM_TABLES = {"Images", "Tags", "TagProperties", "ImageTagProperties"}
 BROWSER_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".avif"}
 LOG = logging.getLogger(__name__)
+
+# The digiKam tags the last full sync left out for being longer than Nextcloud
+# allows, and the ones somebody has said to stop mentioning.
+TAGS_TOO_LONG = "tags_too_long"
+TAGS_TOO_LONG_DISMISSED = "tags_too_long_dismissed"
 
 # How long one backup covers a sitting at the library screen.
 LIBRARY_BACKUP_WINDOW = timedelta(hours=1)
@@ -353,7 +359,7 @@ class AppService:
             configured=configured,
             settings=settings,
             run=run,
-            attention=self.state.attention_counts(),
+            attention=self.attention_counts(),
             last_completed=self.state.last_completed_run(),
             paused_until=paused_until,
             paused=paused,
@@ -383,7 +389,36 @@ class AppService:
         return self.state.recent_runs(limit=limit, before_id=before_id)
 
     def attention(self) -> dict[str, Any]:
-        return self.state.attention()
+        inbox = self.state.attention()
+        long_tags = self.long_tags()
+        inbox["long_tags"] = long_tags
+        inbox["long_tag_count"] = len(long_tags)
+        inbox["total"] += len(long_tags)
+        return inbox
+
+    def attention_counts(self) -> dict[str, int]:
+        counts = self.state.attention_counts()
+        counts["long_tags"] = len(self.long_tags())
+        counts["total"] += counts["long_tags"]
+        return counts
+
+    def long_tags(self) -> list[dict[str, Any]]:
+        """digiKam tags too long for Nextcloud that nobody has said to leave out."""
+        sync_settings = self.settings.load().get("sync") or {}
+        if not sync_settings.get("tags_to_memories"):
+            return []
+        dismissed = set(self.state.get_state(TAGS_TOO_LONG_DISMISSED) or [])
+        return [
+            tag for tag in (self.state.get_state(TAGS_TOO_LONG) or [])
+            if isinstance(tag, dict) and tag.get("name") not in dismissed
+        ]
+
+    def dismiss_long_tags(self) -> dict[str, Any]:
+        """Stop mentioning the long tags listed now. A new one is still mentioned."""
+        dismissed = set(self.state.get_state(TAGS_TOO_LONG_DISMISSED) or [])
+        dismissed |= {str(tag["name"]) for tag in self.long_tags()}
+        self.state.set_state(TAGS_TOO_LONG_DISMISSED, sorted(dismissed))
+        return {"dismissed": len(dismissed)}
 
     # ---------------------------------------------------- the library check
 
@@ -599,6 +634,7 @@ class AppService:
             "conflict_policy": CONFLICT_POLICIES,
             "create_in_memories": bool,
             "create_in_digikam": bool,
+            "tags_to_memories": bool,
         })
 
     def update_automation(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -1162,9 +1198,15 @@ class AppService:
                         continue
                     ensure_backup()
                 try:
-                    outcome = executor.execute(action)
+                    if action["operation"] == "sync_tags":
+                        outcome = self._apply_tags(run_id, backend)
+                    else:
+                        outcome = executor.execute(action)
                     self.state.finish_apply_action(item["id"], "applied", result=outcome)
-                    link = executor.link_for(action, outcome)
+                    link = (
+                        None if action["operation"] == "sync_tags"
+                        else executor.link_for(action, outcome)
+                    )
                     if link is not None:
                         self.state.record_agreements([
                             {**link, "synced_name": link["digikam_name"]}
@@ -1172,7 +1214,11 @@ class AppService:
                     consecutive_failures = 0
                 except Exception as error:
                     LOG.exception("Apply action %s failed", item["id"])
-                    self.state.finish_apply_action(item["id"], "failed", error=str(error))
+                    self.state.finish_apply_action(
+                        item["id"], "failed", error=str(error),
+                        # Tags that partly worked say how many are left.
+                        result=getattr(error, "outcome", None),
+                    )
                     if is_systemic_apply_failure(error):
                         consecutive_failures += 1
                     else:
@@ -1483,6 +1529,57 @@ class AppService:
             int(file_id),
         )
 
+    def _plan_tags(
+        self,
+        run_id: int,
+        digikam: Any,
+        backend: Any,
+        settings: dict[str, Any],
+        report: SyncReport,
+        total_work: int,
+    ) -> tags_module.TagPlan | None:
+        """Work out the tag changes for a full preview.
+
+        A problem here is reported and leaves tags out of this run. It does not
+        hold back the faces, which have already been compared.
+        """
+        self.state.update_progress(
+            run_id, "scanning_tags", total_work, total_work,
+            {"phase": "scanning_tags", "current": total_work, "total": total_work},
+        )
+        try:
+            tag_plan = tags_module.plan(
+                digikam.conn,
+                backend,
+                self.state,
+                photos_path=str(settings.get("nc_photos_path", "Photos")),
+                left_out=digikam.shared_relative_paths(),
+                workers=16,
+            )
+        except Exception as error:  # noqa: BLE001
+            LOG.exception("Could not work out the tag changes for run %s", run_id)
+            report.warnings.append(f"Tags were left out of this sync: {error}")
+            return None
+        self.state.set_state(
+            TAGS_TOO_LONG,
+            [
+                {"name": name, "photos": photos}
+                for name, photos in sorted(tag_plan.too_long.items())
+            ],
+        )
+        return tag_plan
+
+    def _apply_tags(self, run_id: int, backend: Any) -> dict[str, Any]:
+        def progress(done: int, total: int) -> None:
+            self.state.update_progress(
+                run_id, "applying_tags", done, total,
+                {"phase": "applying_tags", "current": done, "total": total},
+            )
+
+        return tags_module.apply_saved(
+            run_id, backend, self.state, workers=4, progress=progress
+        )
+
     def preview(self, payload: dict[str, Any], *, run_id: int | None = None) -> dict[str, Any]:
         settings = self.settings.load()
         if not settings.get("digikam_db"):
@@ -1612,9 +1709,33 @@ class AppService:
                         },
                     ),
                 )
+                tag_plan = None
+                if scope == "all" and sync_settings.get("tags_to_memories"):
+                    tag_plan = self._plan_tags(
+                        run_id, digikam, backend, settings, report, total_work
+                    )
             # Anything still in memory belongs to the final partial batch.
             sink.batch_done(checkpoint_module.FINISHED, {}, report)
+            # The exact tag changes, frozen with the run, and one plan entry
+            # standing for all of them. The list lives in its own table: a
+            # first sync can find one for every tag on every photo, far too
+            # many to carry in the run's result.
+            self.state.save_tag_changes(run_id, tag_plan.rows() if tag_plan else [])
+            self.state.replace_tag_preview_action(
+                run_id,
+                {
+                    "action": "sync_tags",
+                    "path": "",
+                    "detail": "update tags in Memories",
+                    "changes": tag_plan.changes,
+                    **tag_plan.summary(),
+                }
+                if tag_plan is not None and tag_plan.changes
+                else None,
+            )
             data = report.to_dict()
+            if tag_plan is not None:
+                data["summary"].update(tag_plan.summary())
             data["actions"] = self.state.preview_actions(run_id)
             data["conflicts"] = []
             actions, ignored_actions = self.state.filter_ignored_actions(data["actions"])
@@ -1663,10 +1784,17 @@ class AppService:
                     + summary["created_in_digikam"]
                     + summary.get("reassigned_in_digikam", 0)
                 )
+                tag_changes = summary.get("tags_to_add", 0) + summary.get("tags_to_remove", 0)
+                message = f"{changes} face changes are ready to review."
+                if tag_changes:
+                    message = (
+                        f"{changes} face changes and {tag_changes} tag changes "
+                        "are ready to review."
+                    )
                 self.state.create_notification(
-                    "run.completed" if changes else "run.no_changes",
+                    "run.completed" if changes or tag_changes else "run.no_changes",
                     "Preview complete",
-                    f"{changes} face changes are ready to review.",
+                    message,
                     f"/runs/{run_id}",
                     run_id=run_id,
                 )

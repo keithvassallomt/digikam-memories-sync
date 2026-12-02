@@ -197,6 +197,8 @@ class DigiMemHandler(BaseHTTPRequestHandler):
                     HTTPStatus.OK,
                     self.server.app.resolve_library_issue(issue_id, payload),
                 )
+            elif path == "/api/tags/too-long/dismiss":
+                self._json(HTTPStatus.OK, self.server.app.dismiss_long_tags())
             elif path == "/api/settings/sync":
                 self._json(HTTPStatus.OK, self.server.app.update_sync(payload))
             elif path == "/api/settings/automation":
