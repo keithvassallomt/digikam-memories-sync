@@ -227,6 +227,16 @@ ACTION_WEIGHT = (
     " ELSE 1 END"
 )
 
+# The summary counts that are changes somebody could apply.
+CHANGE_COUNTS = (
+    "assigned",
+    "inserted",
+    "created_in_digikam",
+    "reassigned_in_digikam",
+    "tags_to_add",
+    "tags_to_remove",
+)
+
 ADDED_INDEXES = (
     "CREATE INDEX IF NOT EXISTS face_links_remote"
     " ON face_links(nextcloud_file_id, nextcloud_detection_id)",
@@ -248,6 +258,7 @@ class StateStore:
             self.conn.execute(statement)
         self.conn.execute("INSERT OR IGNORE INTO profiles(id, name) VALUES (1, 'Default')")
         self.conn.commit()
+        self.settle_empty_previews()
 
     def _add_missing_columns(self) -> None:
         added: set[tuple[str, str]] = set()
@@ -536,6 +547,37 @@ class StateStore:
                 doomed,
             )
             self.conn.commit()
+
+    def settle_empty_previews(self, run_id: int | None = None) -> int:
+        """Mark a finished preview that found nothing to do as "no_changes".
+
+        Left as "previewed", it reads as ready to apply, and Home offers to
+        apply nothing in place of the menu that starts a sync. Judged by the
+        summary's change counts, which say the same as the plan, rather than
+        by reading every action the result holds. A run with any conflict on
+        it, open or decided, or with a journal, still has work and is left.
+
+        With no ``run_id``, settles every such run, which tidies up the ones
+        recorded before this existed.
+        """
+        counted = " + ".join(
+            f"COALESCE(json_extract(summary_json, '$.{name}'), 0)"
+            for name in CHANGE_COUNTS
+        )
+        query = f"""UPDATE runs SET status = 'no_changes',
+                        finished_at = COALESCE(finished_at, CURRENT_TIMESTAMP)
+                    WHERE status = 'previewed' AND mode <> 'decisions'
+                      AND ({counted}) = 0
+                      AND NOT EXISTS (SELECT 1 FROM conflicts c WHERE c.run_id = runs.id)
+                      AND NOT EXISTS (SELECT 1 FROM run_actions a WHERE a.run_id = runs.id)"""
+        values: tuple[Any, ...] = ()
+        if run_id is not None:
+            query += " AND id = ?"
+            values = (int(run_id),)
+        with self.lock:
+            cursor = self.conn.execute(query, values)
+            self.conn.commit()
+        return int(cursor.rowcount or 0)
 
     def latest_actionable_run(self) -> dict[str, Any] | None:
         """The newest run with something a person can still do about it.

@@ -1758,6 +1758,8 @@ class AppService:
             }
             self.state.save_result(run_id, result)
             self.state.finish_run(run_id, "previewed", summary)
+            # Nothing to apply means nothing to offer: it is finished.
+            self.state.settle_empty_previews(run_id)
             self.state.update_progress(
                 run_id, "completed", total_work, total_work, summary
             )

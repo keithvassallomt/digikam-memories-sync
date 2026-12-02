@@ -22,6 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A sync that finds nothing to change now finishes as "No changes". It used to
+  wait as if it had changes to apply, so after a quiet daily sync Home offered
+  **Review changes** and **Apply** with nothing behind them, in place of the
+  **Sync now** menu. Syncs like this recorded before the fix are tidied up
+  when DigiMem starts.
 - The home screen headline no longer says "0 faces could not be added" when
   the only thing waiting is a face box that looks wrong.
 

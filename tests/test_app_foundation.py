@@ -673,7 +673,8 @@ class AppFoundationTests(unittest.TestCase):
             finish.set()
             thread.join(timeout=2)
             completed = service.preview_status(job["run_id"])
-            self.assertEqual(completed["status"], "previewed")
+            # Every face was already correct, so there is nothing to apply.
+            self.assertEqual(completed["status"], "no_changes")
             self.assertEqual(completed["progress"]["current"], 10)
             self.assertEqual(completed["progress"]["total"], 10)
         finally:
