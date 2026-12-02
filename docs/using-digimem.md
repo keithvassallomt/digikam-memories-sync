@@ -394,6 +394,10 @@ added in Memories is never copied back.
 - **A tag longer than 64 characters is left out.** Nextcloud keeps no more
   than that, and cutting names short could turn two tags into one. These are
   listed under [Needs attention](#tags-too-long-for-memories).
+- **Tag the photo of a Live Photo, not its video.** digiKam shows a Live
+  Photo as two files, a photo and a short video with the same name. Memories
+  shows only the photo, so a tag on the video is sent but never appears in
+  Memories.
 
 Only a full sync sends tags. Syncing one person leaves them for the next full
 sync, and a change to your tags in digiKam starts a full one when automatic
