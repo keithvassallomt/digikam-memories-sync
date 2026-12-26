@@ -2,6 +2,7 @@
 
 import { api } from '../api.js';
 import { button, card, h, replace } from '../dom.js';
+import { photosFolder } from '../format.js';
 
 export function create({ go, refresh }) {
   const element = h('section', { class: 'screen' });
@@ -28,7 +29,7 @@ export function create({ go, refresh }) {
     const password = h('input', {
       class: 'input', type: 'password', autocomplete: 'current-password',
     });
-    const photos = h('input', { class: 'input', value: settings.nc_photos_path || 'Photos' });
+    const photos = h('input', { class: 'input', value: photosFolder(settings.nc_photos_path) });
     const found = h('div', { class: 'inline-result', role: 'status' });
     const message = h('p', { class: 'message', role: 'status' });
     const install = h('div', {});

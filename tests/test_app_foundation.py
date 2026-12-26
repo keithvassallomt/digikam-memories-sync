@@ -201,6 +201,32 @@ class AppFoundationTests(unittest.TestCase):
         finally:
             state.close()
 
+    def test_the_top_of_nextcloud_is_kept_as_the_photos_folder(self):
+        """Issue #9: kept as an empty path, and not swapped for the default."""
+        (self.library / "digikam4.db").touch()
+        state = StateStore(self.root / "state.sqlite3")
+        backend = FakeBackend(NextcloudRequirements(True, True, "https://install.test"))
+        try:
+            for typed in ("/", ""):
+                with self.subTest(typed=typed):
+                    settings = SettingsStore(self.root / "config", use_keyring=False)
+                    service = AppService(
+                        settings, state, backend_factory=lambda *a, **k: backend
+                    )
+                    saved = service.save_settings(
+                        {
+                            "digikam_library": str(self.library),
+                            "nextcloud_url": "https://cloud.test",
+                            "nc_user": "keith",
+                            "password": "secret",
+                            "nc_photos_path": typed,
+                        }
+                    )
+                    self.assertEqual(saved["settings"]["nc_photos_path"], "")
+                    self.assertEqual(settings.load()["nc_photos_path"], "")
+        finally:
+            state.close()
+
     def test_conflict_photo_is_limited_to_the_configured_library(self):
         settings = SettingsStore(self.root / "config", use_keyring=False)
         settings.save(

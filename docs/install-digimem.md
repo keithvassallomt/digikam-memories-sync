@@ -132,6 +132,12 @@ In digiKam you can see it under **Settings → Configure digiKam → Database**.
   does not matter, so a network share or another drive works, and so does
   keeping `digikam4.db` somewhere else.
 
+  If your photos are in several folders at the top of Nextcloud, enter `/` to
+  use all of your files. The same rule applies: a photo in
+  `Family/Pictures/Beach` in Nextcloud has to show as `Family/Pictures/Beach`
+  in digiKam, so your digiKam collection should be the folder that holds
+  `Family`.
+
   With more than one digiKam collection, every collection is looked for in
   this one folder. A photo with the same path in two collections is left out,
   since DigiMem cannot tell which one Nextcloud has.

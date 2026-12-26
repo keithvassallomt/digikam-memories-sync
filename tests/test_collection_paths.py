@@ -54,6 +54,14 @@ class CollectionCandidateTests(unittest.TestCase):
             ["Photos/photo.jpg"],
         )
 
+    def test_a_collection_that_mirrors_the_top_of_nextcloud(self):
+        for relative in ("Family/Pictures/photo.jpg", "photo.jpg"):
+            with self.subTest(relative=relative):
+                photo = image(1, f"home/keith/Nextcloud/{relative}", relative)
+                self.assertEqual(
+                    digikam_path_candidates(photo, [(COLLECTION, "")]), [relative]
+                )
+
     def test_folder_maps_still_skip_photos_outside_them(self):
         photo = image(1, "mnt/archive/2026/photo.jpg", "2026/photo.jpg")
         self.assertEqual(

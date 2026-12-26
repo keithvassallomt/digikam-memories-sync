@@ -67,6 +67,19 @@ console.log(JSON.stringify({
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
+class PhotosFolderTest(unittest.TestCase):
+    def test_the_top_of_nextcloud_is_not_shown_as_the_default(self):
+        found = run_js("""
+console.log(JSON.stringify({
+  unset: format.photosFolder(undefined),
+  top: format.photosFolder(''),
+  chosen: format.photosFolder('Shared/Family'),
+}));
+""")
+        self.assertEqual(found, {"unset": "Photos", "top": "/", "chosen": "Shared/Family"})
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
 class CountingTest(unittest.TestCase):
     def test_plural_agrees_with_its_number(self):
         found = run_js("""

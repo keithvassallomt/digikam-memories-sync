@@ -25,7 +25,9 @@ LOG = logging.getLogger(__name__)
 def _library_relative_path(path: str, nextcloud_photos_path: str) -> Optional[str]:
     remote = normalize_path(path).strip("/")
     prefix = normalize_path(nextcloud_photos_path).strip("/")
-    if not prefix:
+    # No folder means all of the account's files. normalize_path turns an empty
+    # path into ".", so checking for an empty prefix alone never matched.
+    if prefix in ("", "."):
         return remote or None
     if remote.lower() == prefix.lower():
         return None

@@ -70,6 +70,15 @@ export function ago(value) {
   return moment.toLocaleDateString();
 }
 
+/**
+ * The photos folder as it is typed and shown. It is stored without slashes, so
+ * the top of Nextcloud is stored as an empty string. That is a choice someone
+ * made, unlike a setting that was never saved, which gets the usual folder.
+ */
+export function photosFolder(stored) {
+  return (stored ?? 'Photos') || '/';
+}
+
 export function percent(current, total) {
   if (!total) return null;
   return Math.max(0, Math.min(100, Math.round((100 * current) / total)));

@@ -215,6 +215,24 @@ class ReversePreviewTests(unittest.TestCase):
 
         self.assertEqual([path for path, _ in selected], ["one.jpg"])
 
+    def test_the_top_of_nextcloud_takes_photos_from_every_folder(self):
+        """Issue #9: with no folder set, every photo was taken to be outside it."""
+        remote = [
+            named_face(1, "Family/Pictures/one.jpg", "Gail Vassallo", Rect(0.1, 0.1, 0.2, 0.2)),
+            named_face(2, "Pictures/two.jpg", "Gail Vassallo", Rect(0.1, 0.1, 0.2, 0.2)),
+            named_face(3, "three.jpg", "Gail Vassallo", Rect(0.1, 0.1, 0.2, 0.2)),
+        ]
+
+        for folder in ("", "/", "."):
+            with self.subTest(folder=folder):
+                selected = selected_memories_faces(
+                    remote, nextcloud_photos_path=folder, only_person=None
+                )
+                self.assertEqual(
+                    [path for path, _ in selected],
+                    ["Family/Pictures/one.jpg", "Pictures/two.jpg", "three.jpg"],
+                )
+
     def test_overlapping_duplicate_in_memories_is_not_proposed_for_digikam(self):
         image = DigikamImage(
             image_id=3,

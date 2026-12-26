@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Photos folder in Nextcloud** can be the top of your Nextcloud, for photos
+  kept in several folders there. Enter `/`. The setting was saved, but the box
+  went back to showing `Photos`, and saving the form again then stored `Photos`.
+  Faces named in Memories were also never offered to digiKam with this setting,
+  because every photo was taken to be outside the folder.
+  ([#9](https://github.com/keithvassallomt/digikam-memories-sync/issues/9))
+
 ## [0.4.0] - 2026-12-02
 
 ### Added

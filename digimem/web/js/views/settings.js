@@ -2,7 +2,7 @@
 
 import { api } from '../api.js';
 import { button, card, h, replace } from '../dom.js';
-import { when } from '../format.js';
+import { photosFolder, when } from '../format.js';
 import * as notify from '../notify.js';
 
 export function create({ go, refresh }) {
@@ -77,7 +77,7 @@ export function create({ go, refresh }) {
       settingRow('Nextcloud',
         settings.nextcloud_url ? `${settings.nextcloud_url} · ${settings.nc_user}` : 'Not set',
         button('Change', { class: 'button button-small', onClick: () => go('/setup') })),
-      settingRow('Photos folder in Nextcloud', settings.nc_photos_path || 'Photos',
+      settingRow('Photos folder in Nextcloud', photosFolder(settings.nc_photos_path),
         button('Change', { class: 'button button-small', onClick: () => go('/setup') })));
   }
 
