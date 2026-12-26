@@ -2,7 +2,7 @@
 
 import { api } from '../api.js';
 import { button, card, h, replace } from '../dom.js';
-import { photosFolder, when } from '../format.js';
+import { photosFolder, plural, when } from '../format.js';
 import * as notify from '../notify.js';
 
 export function create({ go, refresh }) {
@@ -70,6 +70,7 @@ export function create({ go, refresh }) {
   }
 
   function librariesCard(settings) {
+    const folders = Object.values(settings.nc_collection_folders || {}).filter(Boolean).length;
     return card(
       h('h3', {}, 'Libraries'),
       settingRow('digiKam folder', settings.digikam_library || 'Not set',
@@ -78,7 +79,10 @@ export function create({ go, refresh }) {
         settings.nextcloud_url ? `${settings.nextcloud_url} · ${settings.nc_user}` : 'Not set',
         button('Change', { class: 'button button-small', onClick: () => go('/setup') })),
       settingRow('Photos folder in Nextcloud', photosFolder(settings.nc_photos_path),
-        button('Change', { class: 'button button-small', onClick: () => go('/setup') })));
+        button('Change', { class: 'button button-small', onClick: () => go('/setup') })),
+      folders ? settingRow('Collection folders',
+        plural(folders, 'collection has its own folder', 'collections have their own folder'),
+        button('Change', { class: 'button button-small', onClick: () => go('/setup') })) : null);
   }
 
   function syncCard(settings) {

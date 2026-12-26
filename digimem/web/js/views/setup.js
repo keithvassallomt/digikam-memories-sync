@@ -2,7 +2,7 @@
 
 import { api } from '../api.js';
 import { button, card, h, replace } from '../dom.js';
-import { photosFolder } from '../format.js';
+import { collectionPlace, photosFolder, plural } from '../format.js';
 
 export function create({ go, refresh }) {
   const element = h('section', { class: 'screen' });
@@ -30,9 +30,22 @@ export function create({ go, refresh }) {
       class: 'input', type: 'password', autocomplete: 'current-password',
     });
     const photos = h('input', { class: 'input', value: photosFolder(settings.nc_photos_path) });
+    const collections = h('div', {});
     const found = h('div', { class: 'inline-result', role: 'status' });
     const message = h('p', { class: 'message', role: 'status' });
     const install = h('div', {});
+
+    // The box for each collection, and the library they were read from.
+    let folderInputs = [];
+    let folderLibrary = null;
+    let foldersRequired = false;
+    let loadingCollections = false;
+    let latestLoad = 0;
+
+    const saveHint = h('p', { class: 'message', role: 'status' });
+    const saveButton = button('Save and continue', {
+      class: 'button button-primary', onClick: save,
+    });
 
     const payload = () => ({
       digikam_library: library.value.trim(),
@@ -40,7 +53,87 @@ export function create({ go, refresh }) {
       nc_user: user.value.trim(),
       password: password.value,
       nc_photos_path: photos.value.trim(),
+      ...(folderLibrary === library.value.trim() ? {
+        nc_collection_folders: Object.fromEntries(
+          folderInputs.map(([id, input]) => [id, input.value.trim()])),
+      } : {}),
     });
+
+    function updateSave() {
+      const missing = foldersRequired
+        && folderInputs.some(([, input]) => !input.value.trim());
+      saveButton.disabled = loadingCollections || missing;
+      saveHint.textContent = missing
+        ? 'Enter a folder for every digiKam collection before saving.' : '';
+    }
+
+    function collectionField({ id, label, folder }) {
+      // Null is a collection nobody has been asked about yet. Empty is one
+      // that was put in the photos folder itself, which is typed as "/".
+      const input = h('input', {
+        class: 'input', value: folder === null ? '' : folder || '/',
+        autocomplete: 'off', required: true,
+      });
+      const place = h('small', {});
+      const show = () => {
+        place.textContent = input.value.trim()
+          ? `In Nextcloud: ${collectionPlace(photos.value, input.value)}`
+          : 'Not set yet';
+        updateSave();
+      };
+      input.addEventListener('input', show);
+      return { id, input, show, element: h('label', { class: 'field' }, label, input, place) };
+    }
+
+    let showPlaces = () => {};
+    photos.addEventListener('input', () => showPlaces());
+
+    async function loadCollections() {
+      const wanted = library.value.trim();
+      if (wanted === folderLibrary) return;
+      const load = ++latestLoad;
+      folderInputs = [];
+      folderLibrary = null;
+      foldersRequired = false;
+      showPlaces = () => {};
+      replace(collections);
+      loadingCollections = Boolean(wanted);
+      updateSave();
+      if (!wanted) return;
+      let list = null;
+      try {
+        ({ collections: list } = await api.post(
+          '/api/digikam/collections', { digikam_library: wanted }));
+      } catch (_) {
+        // Not a digiKam library, or not yet. Testing or saving says so.
+      }
+      // Another library was entered meanwhile, and its own answer is coming.
+      if (load !== latestLoad) return;
+      loadingCollections = false;
+      if (list && list.length) {
+        const fields = list.map(collectionField);
+        folderLibrary = wanted;
+        folderInputs = fields.map(({ id, input }) => [id, input]);
+        // One collection is simply the photos folder, so there is nothing to ask.
+        foldersRequired = list.length > 1 || Boolean(list[0].folder);
+        if (foldersRequired) {
+          showPlaces = () => fields.forEach(({ show }) => show());
+          showPlaces();
+          replace(collections, card(
+            h('div', { class: 'row-start' },
+              h('span', { class: 'iconbox', 'aria-hidden': 'true' }, '▤'),
+              h('div', {}, h('h3', {}, 'Collection folders'),
+                h('div', { class: 'muted' },
+                  `digiKam has ${plural(list.length, 'collection', 'collections')}. `
+                  + 'Enter the Nextcloud folder each one is in, starting from the photos '
+                  + 'folder. Enter / if its photos are directly in the photos folder.'))),
+            h('div', { class: 'fields' }, ...fields.map(({ element: row }) => row))));
+        }
+      }
+      updateSave();
+    }
+
+    library.addEventListener('change', loadCollections);
 
     function link(text, href, cls) {
       if (!href) return null;
@@ -143,6 +236,7 @@ export function create({ go, refresh }) {
                 }
                 library.value = databases[0].replace(/\/digikam4\.db$/, '');
                 found.textContent = `Found ${databases[0]}`;
+                await loadCollections();
               } catch (error) {
                 found.textContent = error.message;
               }
@@ -161,10 +255,12 @@ export function create({ go, refresh }) {
             hint: settings.has_password ? 'Leave blank to keep the saved password.' : null,
           }),
           field('Photos folder in Nextcloud', photos, { wide: true }))),
-      install, message,
+      collections,
+      install, message, saveHint,
       h('div', { class: 'actions' },
         button('Test connection', { onClick: test }),
-        button('Save and continue', { class: 'button button-primary', onClick: save })));
+        saveButton));
+    loadCollections();
   }
 
   function showFinish(settings) {

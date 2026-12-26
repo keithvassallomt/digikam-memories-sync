@@ -48,7 +48,7 @@ class FakeBackend:
 
 
 class FakeDigikam:
-    def __init__(self, path):
+    def __init__(self, path, collection_folders=None):
         self.path = path
 
     def __enter__(self):

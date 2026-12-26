@@ -8,13 +8,14 @@ import time
 import uuid
 import signal
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 try:  # The desktop extra. Linux can manage without it; nothing else can.
     import psutil
 except ImportError:  # pragma: no cover - exercised by the no-psutil platforms
     psutil = None  # type: ignore[assignment]
 
+from .digikam import library_path
 from .geometry import displayed_dimensions, parse_tag_region
 from .models import Rect
 from .names import person_names_match, sanitize_person_name
@@ -206,8 +207,13 @@ class DigikamWriter:
         "TagsTree", "TagProperties", "ImageTags", "ImageTagProperties",
     }
 
-    def __init__(self, database: str | Path):
+    def __init__(
+        self,
+        database: str | Path,
+        collection_folders: Mapping[int, str] | None = None,
+    ):
         self.path = Path(database).resolve()
+        self.collection_folders = dict(collection_folders or {})
         self.conn = sqlite3.connect(self.path, timeout=2.0)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
@@ -231,15 +237,17 @@ class DigikamWriter:
     def __exit__(self, *args: Any) -> None:
         self.close()
 
-    @staticmethod
-    def _relative_path(row: sqlite3.Row) -> str:
-        album = str(row["album_rel"] or "/")
-        value = str(row["name"]) if album == "/" else f"{album.rstrip('/')}/{row['name']}"
-        return normalize_path(value).strip("/")
+    def _relative_path(self, row: sqlite3.Row) -> str:
+        return library_path(
+            row["album_rel"],
+            str(row["name"]),
+            self.collection_folders.get(row["collection_id"], ""),
+        )
 
     def _image(self, path: str, image_id: int | None = None) -> sqlite3.Row:
         columns = """
             SELECT i.id AS image_id, i.name, a.relativePath AS album_rel,
+                   a.albumRoot AS collection_id,
                    COALESCE(ii.width, 0) AS width,
                    COALESCE(ii.height, 0) AS height,
                    COALESCE(ii.orientation, 1) AS orientation

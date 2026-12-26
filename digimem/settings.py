@@ -70,7 +70,23 @@ LIBRARY_KEYS = (
     "nextcloud_url",
     "nc_user",
     "nc_photos_path",
+    # digiKam collection id → its folder inside nc_photos_path. Empty is a
+    # collection put in nc_photos_path itself. A collection that is missing was
+    # never asked about, and is looked for there too. JSON makes ids strings.
+    "nc_collection_folders",
 )
+
+
+def collection_folders(settings: dict[str, Any]) -> dict[int, str]:
+    """Where each digiKam collection sits inside the Nextcloud photos folder.
+
+    Only the collections with a folder of their own are here. The others are
+    looked for in the photos folder itself.
+    """
+    stored = settings.get("nc_collection_folders")
+    if not isinstance(stored, dict):
+        return {}
+    return {int(key): str(folder) for key, folder in stored.items() if folder}
 
 
 def _config_base() -> Path:

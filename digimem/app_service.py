@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .constants import COMPANION_APP_NAME, CONFLICT_POLICIES
-from .digikam import DigikamDB
+from .digikam import DigikamDB, list_collections
 from .digikam_writer import (
     DigikamWriter,
     create_sqlite_backup,
@@ -40,7 +40,7 @@ from .models import SyncReport
 from .paths import COLLECTION, normalize_path
 from .nextcloud_http import NextcloudConnectionError, NextcloudHTTP, fetch_file_preview
 from .reverse import compare_memories_to_digikam, selected_memories_faces
-from .settings import DEFAULTS, SettingsStore
+from .settings import DEFAULTS, SettingsStore, collection_folders
 from .state_store import StateStore
 from .sync import sync
 
@@ -434,7 +434,7 @@ class AppService:
         if not database:
             return {"added": 0, "closed": 0, "open": 0}
         try:
-            issues = health.scan(database)
+            issues = health.scan(database, collection_folders(self.settings.load()))
         except Exception:
             LOG.exception("Could not check the digiKam library")
             return {"added": 0, "closed": 0, "open": 0}
@@ -478,7 +478,7 @@ class AppService:
         self._library_backup(database)
         removed = 0
         missed: list[str] = []
-        with DigikamWriter(database) as writer:
+        with DigikamWriter(database, collection_folders(settings)) as writer:
             for person, rect in wanted:
                 outcome = writer.remove_face(
                     str(issue["path"]), person, rect, image_id=issue.get("image_id"),
@@ -735,9 +735,65 @@ class AppService:
             "nextcloud_url": str(payload["nextcloud_url"]).strip().rstrip("/"),
             "nc_user": str(payload["nc_user"]).strip(),
             "nc_photos_path": str(payload.get("nc_photos_path", "Photos")).strip("/"),
+            "nc_collection_folders": self._chosen_collection_folders(
+                payload, result["digikam_db"]
+            ),
         }
         self.settings.save(settings, str(payload.get("password", "")) or None)
         return {**result, "saved": True, "settings": self.settings.public_settings()}
+
+    def digikam_collections(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """The collections in a digiKam library, each with the folder it was given.
+
+        The folder is None for a collection nobody has been asked about.
+        """
+        database = resolve_digikam_database(str(payload.get("digikam_library", "")))
+        settings = self.settings.load()
+        # The ids mean nothing in another library, so nor do the folders.
+        same = settings.get("digikam_db") == str(database)
+        folders = (settings.get("nc_collection_folders") or {}) if same else {}
+        return {
+            "collections": [
+                {**entry, "folder": folders.get(str(entry["id"]))}
+                for entry in list_collections(database)
+            ]
+        }
+
+    def _chosen_collection_folders(
+        self, payload: dict[str, Any], database: str
+    ) -> dict[str, str]:
+        """The folder given to each collection. Every one needs an answer.
+
+        With a single collection there is nothing to ask: it is the photos
+        folder. With more, one left out would be looked for in the wrong place
+        without a word, so saving waits until each has been placed.
+        """
+        chosen = payload.get("nc_collection_folders")
+        if chosen is None:
+            # Nothing was said, so what was saved still stands, unless it was
+            # about another library.
+            stored = self.settings.load()
+            same = stored.get("digikam_db") == database
+            chosen = (stored.get("nc_collection_folders") or {}) if same else {}
+            chosen = {key: folder or "/" for key, folder in chosen.items()}
+        if not isinstance(chosen, dict):
+            raise ValueError("The collection folders could not be read.")
+        folders: dict[str, str] = {}
+        collections = list_collections(database)
+        for entry in collections:
+            key = str(entry["id"])
+            typed = str(chosen.get(key) or "").strip()
+            if not typed:
+                if len(collections) > 1:
+                    raise ValueError(
+                        f"Enter the Nextcloud folder for the {entry['label']} collection."
+                    )
+                continue
+            folder = normalize_path(typed).strip("/")
+            if ".." in folder.split("/"):
+                raise ValueError("A collection's folder has to be inside the photos folder.")
+            folders[key] = "" if folder == "." else folder
+        return folders
 
     def people(self) -> list[str]:
         settings = self.settings.load()
@@ -1175,7 +1231,7 @@ class AppService:
                 if not requirements.ready:
                     raise ValueError(f"Nextcloud Recognize or the {COMPANION_APP_NAME} app is unavailable.")
 
-            writer = DigikamWriter(database)
+            writer = DigikamWriter(database, collection_folders(settings))
             executor = ApplyExecutor(
                 backend=backend,
                 digikam=writer,
@@ -1419,7 +1475,7 @@ class AppService:
         timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         destination = self.settings.root / "backups" / f"digikam4-review-{timestamp}.db"
         create_sqlite_backup(database, destination)
-        with DigikamWriter(database) as writer:
+        with DigikamWriter(database, collection_folders(settings)) as writer:
             outcome = writer.move_face(
                 str(body.get("path") or ""),
                 str(body.get("person") or ""),
@@ -1490,7 +1546,11 @@ class AppService:
             photo.relative_to(library)
         except ValueError as error:
             raise ValueError(f"The {description} photo path is invalid.") from error
-        if photo.is_file() and photo.suffix.lower() in BROWSER_IMAGE_EXTENSIONS:
+        # A collection with a folder of its own has that folder at the front of
+        # its paths, and it says where the photo is in Nextcloud, not on disk.
+        # Another photo could be sitting at that path, so the disk is not asked.
+        on_disk = not collection_folders(settings) and photo.is_file()
+        if on_disk and photo.suffix.lower() in BROWSER_IMAGE_EXTENSIONS:
             content_type = mimetypes.guess_type(photo.name)[0] or "application/octet-stream"
             if not content_type.startswith("image/"):
                 raise ValueError("The conflict file is not a supported image.")
@@ -1505,8 +1565,10 @@ class AppService:
         user_id = str(settings.get("nc_user", ""))
         password = self.settings.password(user_id)
         if file_id is None or not user_id or not password:
-            if photo.is_file():
+            if on_disk:
                 raise ValueError("A browser-compatible preview is unavailable.")
+            if collection_folders(settings):
+                raise ValueError(f"The {description} photo was not found in Nextcloud.")
             raise ValueError(
                 f"The {description} photo was found neither in the digiKam folder "
                 "nor in Nextcloud."
@@ -1559,6 +1621,7 @@ class AppService:
                 self.state,
                 photos_path=str(settings.get("nc_photos_path", "Photos")),
                 left_out=digikam.shared_relative_paths(),
+                collection_folders=collection_folders(settings),
                 workers=16,
             )
         except Exception as error:  # noqa: BLE001
@@ -1615,7 +1678,9 @@ class AppService:
             backend = self._backend(
                 str(settings["nextcloud_url"]), user_id, password, http_workers=16
             )
-            with self.digikam_factory(str(settings["digikam_db"])) as digikam:
+            with self.digikam_factory(
+                str(settings["digikam_db"]), collection_folders(settings)
+            ) as digikam:
                 self.state.update_progress(run_id, "loading_memories", 0, 0)
                 named_faces = backend.list_named_faces(
                     person or None,
@@ -1663,9 +1728,9 @@ class AppService:
                     report = self.sync_function(
                         digikam,
                         backend,
-                        # Placed by their path inside the digiKam collection,
-                        # as the reverse pass reads them back, not by where the
-                        # database file happens to be.
+                        # Placed by their library path, as the reverse pass
+                        # reads them back, not by where the database file
+                        # happens to be.
                         path_maps=[
                             (COLLECTION, str(settings.get("nc_photos_path", "Photos"))),
                         ],

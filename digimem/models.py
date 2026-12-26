@@ -82,7 +82,7 @@ class FaceRegion:
 class DigikamImage:
     image_id: int
     name: str
-    relative_path: str
+    relative_path: str  # library path, see digikam.library_path
     full_path: str
     width: int
     height: int

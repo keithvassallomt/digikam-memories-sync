@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A Nextcloud folder for each digiKam collection.** With more than one
+  collection, the connection screen now asks which folder each one is in,
+  inside the photos folder. Before, every collection was looked for in the one
+  photos folder, so collections kept in different places in Nextcloud could not
+  be synced. A setup you already have keeps working as it did, and asks the
+  next time you save that screen.
+  ([#9](https://github.com/keithvassallomt/digikam-memories-sync/issues/9))
+
 ## [0.4.1] - 2026-12-26
 
 ### Fixed

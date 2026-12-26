@@ -16,9 +16,10 @@ from collections import defaultdict
 from contextlib import closing
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 
 from .constants import TAG_REGION_PROPERTY
+from .digikam import library_path
 from .geometry import parse_tag_region
 from .models import Rect
 
@@ -122,24 +123,32 @@ def _faces_by_image(connection: sqlite3.Connection) -> dict[int, list[tuple[str,
     return grouped
 
 
-def _paths(connection: sqlite3.Connection) -> dict[int, str]:
+def _paths(
+    connection: sqlite3.Connection, collection_folders: Mapping[int, str]
+) -> dict[int, str]:
     return {
-        int(row["id"]): str(row["path"]).lstrip("/")
+        int(row["id"]): library_path(
+            row["relativePath"],
+            str(row["name"]),
+            collection_folders.get(row["albumRoot"], ""),
+        )
         for row in connection.execute(
-            """SELECT i.id, a.relativePath || '/' || i.name AS path
+            """SELECT i.id, i.name, a.relativePath, a.albumRoot
                FROM Images i JOIN Albums a ON a.id = i.album
                WHERE i.status = 1"""
         )
     }
 
 
-def scan(database: str | Path) -> list[Issue]:
+def scan(
+    database: str | Path, collection_folders: Mapping[int, str] | None = None
+) -> list[Issue]:
     """Look over every named face in the library. Reads only."""
     uri = f"file:{Path(database).resolve()}?mode=ro"
     with closing(sqlite3.connect(uri, uri=True)) as connection:
         connection.execute("PRAGMA query_only = ON")
         grouped = _faces_by_image(connection)
-        paths = _paths(connection)
+        paths = _paths(connection, collection_folders or {})
 
     issues: list[Issue] = []
     for image_id, faces in grouped.items():

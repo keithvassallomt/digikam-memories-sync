@@ -342,8 +342,9 @@ Set once, checked before every sync.
 
 ### Libraries
 
-Your digiKam folder, your Nextcloud address and account, and the photos folder
-within Nextcloud. **Change** on any of them reopens the connection screen,
+Your digiKam folder, your Nextcloud address and account, the photos folder
+within Nextcloud, and how many of your digiKam collections have a folder of
+their own there. **Change** on any of them reopens the connection screen,
 where you can edit them and test the connection. Leaving the app password blank
 there keeps the saved one.
 

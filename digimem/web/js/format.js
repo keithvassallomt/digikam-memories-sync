@@ -79,6 +79,12 @@ export function photosFolder(stored) {
   return (stored ?? 'Photos') || '/';
 }
 
+/** Where a collection ends up in Nextcloud, from the two folders as typed. */
+export function collectionPlace(photos, folder) {
+  const parts = `${photos}/${folder}`.split('/').map((part) => part.trim());
+  return `/${parts.filter(Boolean).join('/')}`;
+}
+
 export function percent(current, total) {
   if (!total) return null;
   return Math.max(0, Math.min(100, Math.round((100 * current) / total)));

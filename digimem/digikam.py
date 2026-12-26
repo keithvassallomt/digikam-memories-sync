@@ -4,8 +4,9 @@ from __future__ import annotations
 import logging
 import sqlite3
 import time
+from contextlib import closing
 from pathlib import Path
-from typing import Any, Iterator, Optional
+from typing import Any, Iterator, Mapping, Optional
 
 from .constants import DEFAULT_SKIP_PERSONS, TAG_REGION_PROPERTY
 from .geometry import parse_tag_region
@@ -19,12 +20,37 @@ LOG = logging.getLogger(__name__)
 _IN_CHUNK = 800
 
 
-def _collection_path(album_rel: Optional[str], name: str) -> str:
-    """A photo's path inside its collection: album folder, then file name."""
-    album = album_rel or "/"
-    if album == "/":
-        return normalize_path(name)
-    return normalize_path(f"{album.rstrip('/')}/{name}")
+def library_path(album_rel: Optional[str], name: str, folder: str = "") -> str:
+    """The path that identifies a photo: collection folder, album, file name.
+
+    ``folder`` is where the photo's collection sits inside the Nextcloud photos
+    folder. It is empty unless the collection was given a folder of its own, so
+    the path is then simply the one inside the collection. Every part of a sync
+    names a photo this way, which is what keeps two collections with an album
+    and file of the same name apart.
+    """
+    album = (album_rel or "/").strip("/")
+    return normalize_path("/".join(part for part in (folder, album, name) if part))
+
+
+def list_collections(db_path: str | Path) -> list[dict[str, Any]]:
+    """digiKam's collections, by id, under the names digiKam shows."""
+    uri = f"file:{Path(db_path).resolve()}?mode=ro"
+    try:
+        with closing(sqlite3.connect(uri, uri=True)) as connection:
+            rows = connection.execute(
+                "SELECT id, label, specificPath FROM AlbumRoots ORDER BY id"
+            ).fetchall()
+    except sqlite3.Error as error:
+        LOG.warning("Could not read digiKam's collections: %s", error)
+        return []
+    collections = []
+    for collection_id, label, specific in rows:
+        name = str(label or "").strip() or Path(str(specific or "")).name
+        collections.append(
+            {"id": int(collection_id), "label": name or f"Collection {collection_id}"}
+        )
+    return collections
 
 
 class DigikamDB:
@@ -36,8 +62,14 @@ class DigikamDB:
     DISTINCT/ORDER BY), then streams face data in O(batch) memory.
     """
 
-    def __init__(self, db_path: str | Path):
+    def __init__(
+        self,
+        db_path: str | Path,
+        collection_folders: Optional[Mapping[int, str]] = None,
+    ):
         self.db_path = Path(db_path)
+        #: Collection id → its folder inside the Nextcloud photos folder.
+        self.collection_folders = dict(collection_folders or {})
         if not self.db_path.is_file():
             raise FileNotFoundError(f"digiKam database not found: {self.db_path}")
         self.conn = sqlite3.connect(
@@ -297,6 +329,7 @@ class DigikamDB:
                 COALESCE(ii.height, 0) AS height,
                 COALESCE(ii.orientation, 1) AS orientation,
                 a.relativePath AS album_rel,
+                a.albumRoot AS collection_id,
                 COALESCE(ar.specificPath, '') AS root_path
             FROM Images i
             JOIN Albums a ON a.id = i.album
@@ -308,13 +341,17 @@ class DigikamDB:
         )
         images: dict[int, DigikamImage] = {}
         for row in cur.fetchall():
-            rel = _collection_path(row["album_rel"], row["name"])
+            rel = library_path(row["album_rel"], row["name"])
             root = (row["root_path"] or "").rstrip("/")
             full = f"{root}/{rel}" if root else rel
             images[int(row["image_id"])] = DigikamImage(
                 image_id=int(row["image_id"]),
                 name=row["name"],
-                relative_path=normalize_path(rel),
+                relative_path=library_path(
+                    row["album_rel"],
+                    row["name"],
+                    self.collection_folders.get(row["collection_id"], ""),
+                ),
                 full_path=normalize_path(full),
                 width=int(row["width"] or 0),
                 height=int(row["height"] or 0),
@@ -385,33 +422,42 @@ class DigikamDB:
         return result
 
     def shared_relative_paths(self) -> frozenset[str]:
-        """Paths, lowercased, that more than one active photo has inside its collection.
+        """Library paths, lowercased, that more than one active photo has.
 
-        Only possible with more than one collection. Placing every collection
-        in one Nextcloud folder by that path would give these photos the same
-        address there, so a sync leaves them out rather than guess which one
-        Nextcloud holds.
+        Only possible with more than one collection, when two of them share a
+        Nextcloud folder or one's folder is inside another's. These photos have
+        the same address in Nextcloud, so a sync leaves them out rather than
+        guess which one Nextcloud holds.
         """
+        folder = "''"
+        parameters: list[Any] = []
+        if self.collection_folders:
+            folder = "CASE a.albumRoot {} ELSE '' END".format(
+                " ".join("WHEN ? THEN ?" for _ in self.collection_folders)
+            )
+            for collection_id, name in self.collection_folders.items():
+                parameters += [collection_id, f"/{name}"]
         rows = self.conn.execute(
-            """
-            SELECT a.relativePath AS album_rel, i.name AS name
+            f"""
+            SELECT {folder}
+                   || rtrim(COALESCE(a.relativePath, '/'), '/')
+                   || '/' || i.name AS library_path
             FROM Images i
             JOIN Albums a ON a.id = i.album
             WHERE i.status = 1
-            GROUP BY lower(a.relativePath), lower(i.name)
+            GROUP BY lower(library_path)
             HAVING COUNT(*) > 1
-            """
+            """,
+            parameters,
         ).fetchall()
-        return frozenset(
-            _collection_path(row["album_rel"], row["name"]).lower() for row in rows
-        )
+        return frozenset(normalize_path(row["library_path"]).lower() for row in rows)
 
     def images_for_relative_paths(
         self,
         relative_paths: list[str],
         skip_persons: frozenset[str] = DEFAULT_SKIP_PERSONS,
     ) -> dict[str, DigikamImage]:
-        """Resolve Nextcloud-relative photo paths to active digiKam images.
+        """Resolve library paths, as read from Nextcloud, to active digiKam images.
 
         The basename filter keeps the query small, while the complete normalized
         relative path prevents identically named photos in different albums from

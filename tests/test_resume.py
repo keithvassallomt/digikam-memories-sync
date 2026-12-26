@@ -206,7 +206,7 @@ class ResumePreviewTest(unittest.TestCase):
                 pass
 
         class FakeDigikam:
-            def __init__(self, path):
+            def __init__(self, path, collection_folders=None):
                 pass
 
             def __enter__(self):
@@ -323,7 +323,7 @@ class DeferApplyTest(unittest.TestCase):
 
     def apply_with(self, digikam_running, database_free=True):
         class FakeWriter:
-            def __init__(self, path):
+            def __init__(self, path, collection_folders=None):
                 self.calls = []
 
             def create_face(self, path, person, rect, image_id=None):

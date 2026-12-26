@@ -177,6 +177,8 @@ class DigiMemHandler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, self.server.app.test_connection(payload))
             elif path == "/api/settings":
                 self._json(HTTPStatus.OK, self.server.app.save_settings(payload))
+            elif path == "/api/digikam/collections":
+                self._json(HTTPStatus.OK, self.server.app.digikam_collections(payload))
             elif path == "/api/preview":
                 self._json(HTTPStatus.ACCEPTED, self.server.app.start_preview(payload))
             elif path == "/api/digikam/close":

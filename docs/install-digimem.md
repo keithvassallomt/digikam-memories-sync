@@ -135,12 +135,24 @@ In digiKam you can see it under **Settings → Configure digiKam → Database**.
   If your photos are in several folders at the top of Nextcloud, enter `/` to
   use all of your files. The same rule applies: a photo in
   `Family/Pictures/Beach` in Nextcloud has to show as `Family/Pictures/Beach`
-  in digiKam, so your digiKam collection should be the folder that holds
-  `Family`.
+  in digiKam. That is so when your digiKam collection is the folder that holds
+  `Family`, or when `Family` is a collection with a folder of its own, as below.
+- **Collection folders**: a panel of its own, shown when digiKam has more than
+  one collection. Enter the Nextcloud folder each collection is in, starting
+  from the photos folder. Every collection needs one before you can save. The
+  line under each box shows where DigiMem will look. For example, with `/` as
+  the photos folder:
 
-  With more than one digiKam collection, every collection is looked for in
-  this one folder. A photo with the same path in two collections is left out,
-  since DigiMem cannot tell which one Nextcloud has.
+  | digiKam collection | Folder to enter | A photo in `2024/Beach` is looked for in |
+  |---|---|---|
+  | Family | `Family` | `/Family/2024/Beach` |
+  | Holidays | `Shared/Trips` | `/Shared/Trips/2024/Beach` |
+
+  Inside each folder, the albums have to match the ones in digiKam.
+
+  Enter `/` for a collection whose photos are directly in the photos folder. If
+  two collections end up in the same place, a photo with the same path in both
+  is left out, since DigiMem cannot tell which one Nextcloud has.
 
 ### Testing and finishing
 

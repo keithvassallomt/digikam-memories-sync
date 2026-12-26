@@ -28,9 +28,9 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
-from typing import Any, Callable, Iterable, Optional, Protocol
+from typing import Any, Callable, Iterable, Mapping, Optional, Protocol
 
-from .digikam import _collection_path
+from .digikam import library_path
 from .paths import normalize_path
 
 LOG = logging.getLogger(__name__)
@@ -141,16 +141,16 @@ def tag_names(connection: sqlite3.Connection) -> TagNames:
 class DigikamTags:
     """Which tags each photo should carry in Nextcloud."""
 
-    #: Lowercased collection path → (collection path, tag names).
+    #: Lowercased library path → (library path, tag names).
     photos: dict[str, tuple[str, frozenset[str]]] = field(default_factory=dict)
     #: Tags too long for Nextcloud → how many photos carry them.
     too_long: dict[str, int] = field(default_factory=dict)
 
 
-def _tagged_rows(connection: sqlite3.Connection) -> Iterable[tuple[int, str, str]]:
-    """(tag id, album path, file name) for every tag on a photo digiKam shows."""
+def _tagged_rows(connection: sqlite3.Connection) -> Iterable[tuple[int, int, str, str]]:
+    """(tag id, collection id, album path, file name) for every tag on a photo digiKam shows."""
     return connection.execute(
-        """SELECT it.tagid, a.relativePath, i.name
+        """SELECT it.tagid, a.albumRoot, a.relativePath, i.name
            FROM ImageTags it
            JOIN Images i ON i.id = it.imageid
            JOIN Albums a ON a.id = i.album
@@ -159,7 +159,10 @@ def _tagged_rows(connection: sqlite3.Connection) -> Iterable[tuple[int, str, str
 
 
 def read_digikam(
-    connection: sqlite3.Connection, *, left_out: frozenset[str] = frozenset()
+    connection: sqlite3.Connection,
+    *,
+    left_out: frozenset[str] = frozenset(),
+    collection_folders: Optional[Mapping[int, str]] = None,
 ) -> DigikamTags:
     """The tags every photo should carry, keyed by its lowercased path.
 
@@ -168,15 +171,16 @@ def read_digikam(
     so those photos get no tags, as they get no faces.
     """
     names = tag_names(connection)
+    folders = collection_folders or {}
     photos: dict[str, tuple[str, set[str]]] = {}
     too_long: dict[str, set[str]] = defaultdict(set)
-    for tag_id, album, name in _tagged_rows(connection):
+    for tag_id, collection_id, album, name in _tagged_rows(connection):
         tag_id = int(tag_id)
         tag = names.usable.get(tag_id)
         long_name = names.too_long.get(tag_id)
         if tag is None and long_name is None:
             continue
-        path = _collection_path(album, str(name))
+        path = library_path(album, str(name), folders.get(collection_id, ""))
         key = path.lower()
         if key in left_out:
             continue
@@ -204,10 +208,10 @@ def fingerprint_lines(connection: sqlite3.Connection) -> Iterable[bytes]:
     names = tag_names(connection)
     wanted = {**names.usable, **names.too_long}
     lines = []
-    for tag_id, album, name in _tagged_rows(connection):
+    for tag_id, _collection_id, album, name in _tagged_rows(connection):
         tag = wanted.get(int(tag_id))
         if tag is not None:
-            lines.append(f"{_collection_path(album, str(name))}\t{tag}\n")
+            lines.append(f"{library_path(album, str(name))}\t{tag}\n")
     lines.sort()
     return (line.encode() for line in lines)
 
@@ -311,8 +315,8 @@ def compare(
     return additions, removals
 
 
-def nextcloud_path(photos_path: str, collection_path: str) -> str:
-    return normalize_path(f"{photos_path}/{collection_path}")
+def nextcloud_path(photos_path: str, path: str) -> str:
+    return normalize_path(f"{photos_path}/{path}")
 
 
 def locate(
@@ -359,10 +363,13 @@ def plan(
     *,
     photos_path: str,
     left_out: frozenset[str] = frozenset(),
+    collection_folders: Optional[Mapping[int, str]] = None,
     workers: int = 8,
 ) -> TagPlan:
     """Read digiKam, compare it with the ledger, and find the photos in Nextcloud."""
-    desired = read_digikam(connection, left_out=left_out)
+    desired = read_digikam(
+        connection, left_out=left_out, collection_folders=collection_folders
+    )
     wanted, removals = compare(desired, ledger.tag_links())
     located = locate(
         backend, photos_path, {key: path for key, path, _tag in wanted}, workers=workers
