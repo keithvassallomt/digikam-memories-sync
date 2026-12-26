@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-26
+
 ### Added
 
 - **A Nextcloud folder for each digiKam collection.** With more than one
@@ -348,7 +350,8 @@ First release.
 - Nextcloud 33 to 35 with Recognize installed and enabled, and the digiKam Face
   companion app.
 
-[Unreleased]: https://github.com/keithvassallomt/digikam-memories-sync/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/keithvassallomt/digikam-memories-sync/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/keithvassallomt/digikam-memories-sync/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/keithvassallomt/digikam-memories-sync/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/keithvassallomt/digikam-memories-sync/compare/v0.3.3...v0.4.0
 [0.3.3]: https://github.com/keithvassallomt/digikam-memories-sync/compare/v0.3.2...v0.3.3
